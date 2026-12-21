@@ -4,6 +4,9 @@ import { useStore } from './store';
 export default function TopBar() {
     const stack = useStore(state => state.stack);
     const navigateTo = useStore(state => state.navigateTo);
+    const triggerResetLayout = useStore(state => state.triggerResetLayout);
+
+    
 
     return (
         <header className="topbar">
@@ -20,7 +23,12 @@ export default function TopBar() {
                     </React.Fragment>
                 ))}
             </div>
-            <div className="drop-hint">Drop files anywhere</div>
+            <div className='topbar-actions'>
+                <button className='action-button' onClick={triggerResetLayout}>
+                    Reset
+                </button>
+                <div className="drop-hint">Drop files anywhere</div>
+            </div>
         </header>
     );
 }

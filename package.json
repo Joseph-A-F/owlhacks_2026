@@ -6,7 +6,8 @@
   "scripts": {
     "build": "electron-vite build",
     "start": "bun run build && electron .",
-    "dev": "electron-vite dev"
+    "dev": "electron-vite dev",
+    "postinstall": "install-electron"
   },
   "devDependencies": {
     "@types/bun": "latest",

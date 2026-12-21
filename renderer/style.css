@@ -1,12 +1,92 @@
 :root {
+  /* ========================================
+     1. Background & Environment
+     ======================================== */
+  --bg-1: #012a3a;
+  --bg-2: #014f6b;
+  --bg-3: #016b82;
+  --bg-4: #02839b;
+  --caustic-bright: rgba(212, 238, 255, 0.69);
+  --caustic-mid: rgba(0, 119, 255, 0.4);
+  --caustic-soft: rgba(0, 115, 255, 0.3);
+
+  /* ========================================
+     2. Surfaces & Panels
+     ======================================== */
+  --panel: rgba(3, 28, 42, 0.62);
+  --surface-topbar: rgba(2, 20, 30, 0.084);
+  --surface-welcome: rgba(11, 56, 80, 0.34);
+  --surface-sidebar: rgba(2, 20, 30, .68);
+  --surface-overlay: rgba(0, 10, 18, .7);
+  --surface-preview: rgba(5, 35, 48, .96);
+  --surface-menu: rgba(2, 20, 30, .97);
+
+  /* ========================================
+     3. Text & Foreground
+     ======================================== */
+  --text-primary: #effaff;
+  --text-white: #fff;
+  --text-on-light: #073040;
+  --text-preview: #052d18;
+
+  /* ========================================
+     4. Accent & Category Palette
+     ======================================== */
   --orange: #ffb454;
   --orange-d: #e8963a;
+  --orange-bg: rgba(255, 180, 84, .24);
+
   --blue: #5ab8ff;
   --blue-d: #3a94e8;
+  --blue-bg: rgba(90, 184, 255, .24);
+  --blue-drag-bg: rgba(90, 184, 255, .12);
+  --blue-drag-ring: rgba(90, 184, 255, .4);
+  --blue-ripple-start: rgba(90, 184, 255, .6);
+  --blue-ripple-end: rgba(90, 184, 255, 0);
+
   --green: #7fe0a0;
   --green-d: #4ec97b;
+  --green-bg: rgba(127, 224, 160, .24);
+
   --grey: #b8c5d2;
-  --panel: rgba(3, 28, 42, 0.62);
+  --grey-bg: rgba(207, 216, 227, .2);
+
+  --danger-hover: rgba(255, 90, 90, .35);
+
+  /* ========================================
+     5. Interactive Controls & Glass Tints
+     ======================================== */
+  --control-bg: rgba(255, 255, 255, .08);
+  --control-bg-subtle: rgba(255, 255, 255, .1);
+  --control-bg-card: rgba(255, 255, 255, .12);
+  --control-bg-muted: rgba(255, 255, 255, .15);
+  --control-bg-hover: rgba(255, 255, 255, .18);
+  --control-solid-bg: #fff;
+  --control-shine-soft: rgba(75, 150, 255, 0.33);
+  --control-shine-strong: rgba(106, 248, 255, 0.128);
+
+  /* ========================================
+     6. Borders & Outlines
+     ======================================== */
+  --border-topbar: rgba(255, 255, 255, .1);
+  --border-sidebar: rgba(255, 255, 255, .12);
+  --border-welcome: rgba(255, 255, 255, .15);
+  --border-menu: rgba(255, 255, 255, .16);
+  --border-preview: rgba(255, 255, 255, .18);
+  --border-control: rgba(120, 120, 120, 0.407);
+  --border-resizing: rgba(255, 255, 255, .7);
+  --border-ripple: rgba(255, 255, 255, .85);
+
+  /* ========================================
+     7. Shadows
+     ======================================== */
+  --shadow-icon: rgba(0, 0, 0, .18);
+  --shadow-card: rgba(0, 0, 0, .3);
+  --shadow-resize: rgba(0, 0, 0, .35);
+  --shadow-card-hover: rgba(0, 0, 0, .38);
+  --shadow-text: rgba(0, 0, 0, .4);
+  --shadow-menu: rgba(0, 0, 0, .5);
+  --shadow-preview: rgba(0, 0, 0, .55);
 }
 
 * {
@@ -19,12 +99,12 @@ body {
   height: 100%;
   margin: 0;
   font-family: "Segoe UI", system-ui, sans-serif;
-  color: #effaff;
+  color: var(--text-primary);
   overflow: hidden;
 }
 
 body {
-  background: linear-gradient(160deg, #012a3a, #014f6b 40%, #016b82 70%, #02839b);
+  background: linear-gradient(160deg, var(--bg-1), var(--bg-2) 40%, var(--bg-3) 70%, var(--bg-4));
   background-size: 300% 300%;
   animation: drift 18s ease-in-out infinite;
   position: relative;
@@ -51,9 +131,12 @@ body::after {
   inset: 0;
   pointer-events: none;
   mix-blend-mode: screen;
-  background: radial-gradient(circle at 20% 30%, rgba(255, 255, 255, .5) 0 2%, transparent 3%),
-    radial-gradient(circle at 70% 60%, rgba(255, 255, 255, .4) 0 3%, transparent 4%),
-    radial-gradient(circle at 40% 80%, rgba(255, 255, 255, .3) 0 2%, transparent 3%);
+  background: 
+    radial-gradient(circle at 20% 30%, var(--caustic-bright) 0 2%, transparent 3%),
+    radial-gradient(circle at 70% 60%, var(--caustic-mid) 0 3%, transparent 4%),
+    radial-gradient(circle at 40% 80%, var(--caustic-soft) 0 2%, transparent 3%)
+    ;
+  
   background-size: 200px 200px;
   animation: caustics 9s linear infinite;
   opacity: .35;
@@ -104,9 +187,10 @@ body::after {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  background: rgba(2, 20, 30, .68);
+  background: var(--surface-sidebar);
   backdrop-filter: blur(12px);
-  border-right: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: inset 00px 100px 80px -50px var(--bg-2);
+  border-right: 1px solid var(--border-sidebar);
   position: relative;
 }
 
@@ -126,10 +210,14 @@ body::after {
 .side-home,
 .shortcut,
 .add-shortcut,
-.action-button {
-  border: 1px solid rgba(255, 255, 255, .14);
-  color: #effaff;
-  background: rgba(255, 255, 255, .08);
+.action-button, .remove-shortcut {
+  border: 1px solid var(--border-control);
+  box-shadow: 
+  inset 0px 1px 10px 1px var(--control-shine-soft),
+  inset 0px 20px 15px 1px var(--control-shine-strong) 
+  ;
+  color: var(--text-primary);
+  background: var(--control-bg);
   border-radius: 12px;
   cursor: pointer;
   transition: .15s ease;
@@ -146,7 +234,7 @@ body::after {
 .shortcut:hover,
 .add-shortcut:hover,
 .action-button:hover {
-  background: rgba(255, 255, 255, .18);
+  background: var(--control-bg-hover);
   transform: translateY(-1px);
 }
 
@@ -175,19 +263,10 @@ body::after {
   min-width: 0;
 }
 
-.remove-shortcut {
-  width: 34px;
-  border: 1px solid rgba(255, 255, 255, .22);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, .08);
-  color: white;
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
+
 
 .remove-shortcut:hover {
-  background: rgba(255, 90, 90, .35);
+  background: var(--danger-hover);
   transform: translateY(-1px);
 }
 
@@ -204,6 +283,19 @@ body::after {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;  
+}
+
+.topbar .action-button {
+  width: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
 }
 
 .action-button {
@@ -234,9 +326,12 @@ body::after {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 22px;
-  background: rgba(2, 20, 30, .34);
+  background: var(--surface-topbar);
   backdrop-filter: blur(8px);
-  border-bottom: 1px solid rgba(255, 255, 255, .1);
+  border-bottom: 1px solid var(--border-topbar);
+  box-shadow: 
+  inset 00px 30px 30px -10px var(--bg-2),
+  ;
 }
 
 .breadcrumbs {
@@ -249,7 +344,7 @@ body::after {
 .crumb {
   border: 0;
   background: transparent;
-  color: #fff;
+  color: var(--text-white);
   cursor: pointer;
   font: inherit;
   opacity: .65;
@@ -280,8 +375,8 @@ body::after {
 }
 
 .board.drag-over {
-  background: rgba(90, 184, 255, .12);
-  box-shadow: inset 0 0 0 3px rgba(90, 184, 255, .4);
+  background: var(--blue-drag-bg);
+  box-shadow: inset 0 0 0 3px var(--blue-drag-ring);
 }
 
 .bubble {
@@ -302,37 +397,37 @@ body::after {
 
 .card {
   position: relative;
-  border-radius: 19px;
+  border-radius: 10px;
   border: 2.5px solid var(--grey);
-  background: rgba(255, 255, 255, .12);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, .3);
+  background: var(--control-bg-card);
+  box-shadow: 0 8px 20px var(--shadow-card);
   display: flex;
   min-width: 90px;
   min-height: 90px;
 }
 
 .bubble:hover .card {
-  box-shadow: 0 13px 27px rgba(0, 0, 0, .38);
+  box-shadow: 0 13px 27px var(--shadow-card-hover);
 }
 
 .bubble.folder .card {
   border-color: var(--orange-d);
-  background: rgba(255, 180, 84, .24);
+  background: var(--orange-bg);
 }
 
 .bubble.image .card {
   border-color: var(--blue-d);
-  background: rgba(90, 184, 255, .24);
+  background: var(--blue-bg);
 }
 
 .bubble.text .card {
   border-color: var(--green-d);
-  background: rgba(127, 224, 160, .24);
+  background: var(--green-bg);
 }
 
 .bubble.other .card {
   border-color: var(--grey);
-  background: rgba(207, 216, 227, .2);
+  background: var(--grey-bg);
 }
 
 .card-content {
@@ -364,14 +459,14 @@ body::after {
 .folder-icon,
 .other-icon {
   font-size: 48px;
-  filter: drop-shadow(0 4px 4px rgba(0, 0, 0, .18));
+  filter: drop-shadow(0 4px 4px var(--shadow-icon));
 }
 
 .text-preview {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  color: #052d18;
+  color: var(--text-preview);
   white-space: pre-wrap;
   text-align: left;
 }
@@ -383,7 +478,7 @@ body::after {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, .4);
+  text-shadow: 0 1px 2px var(--shadow-text);
 }
 
 .resize {
@@ -393,10 +488,10 @@ body::after {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--control-solid-bg);
   opacity: 0;
   cursor: nwse-resize;
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, .35);
+  box-shadow: 0 0 0 2px var(--shadow-resize);
   transition: opacity .12s;
   z-index: 4;
 }
@@ -406,15 +501,15 @@ body::after {
 }
 
 .card.resizing {
-  outline: 2px dashed rgba(255, 255, 255, .7);
+  outline: 2px dashed var(--border-resizing);
 }
 
 .welcome {
   width: min(560px, 90%);
   margin: 90px auto;
   text-align: center;
-  background: rgba(2, 20, 30, .34);
-  border: 1px solid rgba(255, 255, 255, .15);
+  background: var(--surface-welcome);
+  border: 1px solid var(--border-welcome);
   padding: 40px;
   border-radius: 28px;
   backdrop-filter: blur(10px);
@@ -446,14 +541,14 @@ body::after {
   padding: 11px 16px;
   margin: 5px;
   cursor: pointer;
-  background: #fff;
-  color: #073040;
+  background: var(--control-solid-bg);
+  color: var(--text-on-light);
   font-weight: 700;
 }
 
 .welcome button:last-child {
-  background: rgba(255, 255, 255, .15);
-  color: #fff;
+  background: var(--control-bg-muted);
+  color: var(--text-white);
 }
 
 .empty-state {
@@ -477,10 +572,10 @@ body::after {
   z-index: 100;
   min-width: 210px;
   padding: 6px;
-  background: rgba(2, 20, 30, .97);
-  border: 1px solid rgba(255, 255, 255, .16);
+  background: var(--surface-menu);
+  border: 1px solid var(--border-menu);
   border-radius: 12px;
-  box-shadow: 0 15px 35px rgba(0, 0, 0, .5);
+  box-shadow: 0 15px 35px var(--shadow-menu);
 }
 
 .context-menu button {
@@ -488,7 +583,7 @@ body::after {
   padding: 10px 12px;
   border: 0;
   background: transparent;
-  color: #fff;
+  color: var(--text-white);
   text-align: left;
   border-radius: 8px;
   cursor: pointer;
@@ -496,7 +591,7 @@ body::after {
 }
 
 .context-menu button:hover {
-  background: rgba(255, 255, 255, .1);
+  background: var(--control-bg-subtle);
 }
 
 .overlay {
@@ -507,7 +602,7 @@ body::after {
   align-items: center;
   justify-content: center;
   padding: 40px;
-  background: rgba(0, 10, 18, .7);
+  background: var(--surface-overlay);
   backdrop-filter: blur(8px);
 }
 
@@ -518,9 +613,9 @@ body::after {
   overflow: auto;
   padding: 25px;
   border-radius: 20px;
-  background: rgba(5, 35, 48, .96);
-  border: 1px solid rgba(255, 255, 255, .18);
-  box-shadow: 0 25px 60px rgba(0, 0, 0, .55);
+  background: var(--surface-preview);
+  border: 1px solid var(--border-preview);
+  box-shadow: 0 25px 60px var(--shadow-preview);
 }
 
 .preview-box h2 {
@@ -550,8 +645,8 @@ body::after {
   height: 32px;
   border: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, .12);
-  color: #fff;
+  background: var(--control-bg-card);
+  color: var(--text-white);
   font-size: 24px;
   cursor: pointer;
 }
@@ -573,7 +668,7 @@ body::after {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, .85);
+  border: 3px solid var(--border-ripple);
   pointer-events: none;
   transform: translate(-50%, -50%);
   animation: dropRipple .7s ease-out forwards;
@@ -585,13 +680,13 @@ body::after {
     opacity: .95;
     width: 24px;
     height: 24px;
-    box-shadow: 0 0 0 0 rgba(90, 184, 255, .6);
+    box-shadow: 0 0 0 0 var(--blue-ripple-start);
   }
 
   to {
     opacity: 0;
     width: 220px;
     height: 220px;
-    box-shadow: 0 0 0 25px rgba(90, 184, 255, 0);
+    box-shadow: 0 0 0 25px var(--blue-ripple-end);
   }
 }

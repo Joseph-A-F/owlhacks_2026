@@ -1,23 +1,74 @@
 import type { DragEvent, PointerEvent } from 'react';
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Bubble from './Bubble';
 import { useStore } from './store';
 
 export default function Board() {
   const root = useStore(state => state.root);
   const currentItems = useStore(state => state.currentItems);
+  const currentFolderPath = useStore(state => state.stack[state.stack.length - 1]?.path ?? null);
   const panX = useStore(state => state.panX);
   const panY = useStore(state => state.panY);
   const zoom = useStore(state => state.zoom);
+  const resetLayoutTrigger = useStore(state => state.resetLayoutTrigger);
   const setPan = useStore(state => state.setPan);
   const setZoom = useStore(state => state.setZoom);
   const openRoot = useStore(state => state.openRoot);
   const refreshCurrentFolder = useStore(state => state.refreshCurrentFolder);
 
+  const boardRef = useRef<HTMLElement>(null);
+  const lastFolderPathRef = useRef<string | null>(null);
+  const lastResetTriggerRef = useRef(resetLayoutTrigger);
+
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [isDragOver, setIsDragOver] = useState(false);
   const [ripple, setRipple] = useState<{ x: number, y: number } | null>(null);
+
+  const alignBubblesInGrid = useCallback(() => {
+    const { currentItems: items, setCurrentItems, setPan: updatePan, setZoom: updateZoom, saveLayout } = useStore.getState();
+    if (items.length === 0) return;
+
+    const gap = 24;
+    const defaultSize = 150;
+    const padding = 25;
+    const boardWidth = boardRef.current?.clientWidth ?? 0;
+    const cols = Math.max(1, Math.floor((boardWidth - 40) / (defaultSize + gap)));
+
+    const aligned = items.map((item, index) => ({
+      ...item,
+      x: padding + (index % cols) * (defaultSize + gap),
+      y: padding + Math.floor(index / cols) * (defaultSize + gap),
+      width: defaultSize,
+      height: defaultSize,
+    }));
+
+    setCurrentItems(aligned);
+    updatePan(0, 0);
+    updateZoom(1);
+    saveLayout();
+  }, []);
+
+  useEffect(() => {
+    if (!currentFolderPath) {
+      lastFolderPathRef.current = null;
+      return;
+    }
+    if (lastFolderPathRef.current === currentFolderPath) return;
+    lastFolderPathRef.current = currentFolderPath;
+
+    const hasSavedPositions = currentItems.some(item => item.x !== null && item.y !== null);
+    if (currentItems.length > 0 && !hasSavedPositions) {
+      alignBubblesInGrid();
+    }
+  }, [currentFolderPath, currentItems, alignBubblesInGrid]);
+
+  useEffect(() => {
+    if (resetLayoutTrigger !== lastResetTriggerRef.current) {
+      lastResetTriggerRef.current = resetLayoutTrigger;
+      alignBubblesInGrid();
+    }
+  }, [resetLayoutTrigger, alignBubblesInGrid]);
 
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
@@ -123,6 +174,7 @@ export default function Board() {
 
   return (
     <section
+      ref={boardRef}
       className={`board ${isDragOver ? 'drag-over' : ''}`}
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}

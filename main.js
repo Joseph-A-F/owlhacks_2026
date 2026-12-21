@@ -139,8 +139,8 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
     height: 850,
-    minWidth: 900,
-    minHeight: 650,
+    minWidth: 400,
+    minHeight: 400,
     titleBarStyle: 'hiddenInset',
     backgroundColor: "#012a3a",
     webPreferences: {

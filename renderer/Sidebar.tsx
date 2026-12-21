@@ -78,7 +78,7 @@ export default function Sidebar({ children }: SidebarProps) {
         <div className="brand">🫧<span>Bubble</span></div>
         <button className="side-home" onClick={handleHomeClick}>⌂ Home</button>
 
-        <div className="section-title">SHORTCUTS</div>
+        <div className="section-title">Shortcuts</div>
         <div className="shortcuts">
           {shortcuts.map(shortcut => (
             <div key={shortcut.path} className="shortcut-row">

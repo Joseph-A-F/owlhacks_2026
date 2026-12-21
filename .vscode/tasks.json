@@ -12,24 +12,34 @@
             "presentation": {
                 "reveal": "always"
             },
-            "group": "build"
+            "group": "build",
+            "dependsOn":[
+                "build"
+            ]
         },
         {
             "label": "dev",
             "type": "shell",
             "command": "bun run dev",
-            "problemMatcher": []
+            "problemMatcher": [],
+            "dependsOn":"install"
         },
         {
             "label": "install",
             "type": "shell",
-            "command": "bun install",
+            "command": "bun install && bun postinstall",
             "problemMatcher": []
         },
+        // {
+        //     "label": "dev",
+        //     "type": "shell",
+        //     "command": "bun run dev",
+        //     "problemMatcher": []
+        // },
         {
-            "label": "dev",
+            "label": "build",
             "type": "shell",
-            "command": "bun run dev",
+            "command": "bun run build",
             "problemMatcher": []
         }
     ]
