@@ -4,7 +4,7 @@ import Bubble from './Bubble';
 import { clamp, DEFAULT_BUBBLE_SIZE, getImageDimensions, useStore } from './store';
 import type { FileSystemItem } from './types';
 
-const IMAGE_BORDER_TOTAL = 5;
+const IMAGE_FRAME_TOTAL = 29;
 const BUBBLE_LABEL_ALLOWANCE = 24;
 const MAX_FOCUS_ZOOM = 2.5;
 const FOCUS_DURATION_MS = 350;
@@ -29,7 +29,7 @@ function getItemsBounds(items: FileSystemItem[]): ItemBounds | null {
     const top = item.y ?? 0;
     const width = item.width || DEFAULT_BUBBLE_SIZE;
     const height = item.height || DEFAULT_BUBBLE_SIZE;
-    const extraBorder = item.type === 'image' ? IMAGE_BORDER_TOTAL : 0;
+    const extraBorder = item.type === 'image' ? IMAGE_FRAME_TOTAL : 0;
 
     minX = Math.min(minX, left);
     minY = Math.min(minY, top);
@@ -130,7 +130,7 @@ export default function Board() {
     const { currentItems: items, setCurrentItems, setPan: updatePan, setZoom: updateZoom, saveLayout } = useStore.getState();
     if (items.length === 0) return;
 
-    const gap = 24;
+    const gap = 48;
     const defaultSize = DEFAULT_BUBBLE_SIZE;
     const padding = 25;
     const boardWidth = boardRef.current?.clientWidth ?? 0;

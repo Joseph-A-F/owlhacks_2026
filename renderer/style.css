@@ -78,6 +78,13 @@
   --border-ripple: rgba(255, 255, 255, .85);
 
   /* ========================================
+     6b. Bubble Frame Geometry
+     ======================================== */
+  --bubble-radius: 16px;
+  --bubble-border-width: 2.5px;
+  --bubble-padding: 12px;
+
+  /* ========================================
      7. Shadows
      ======================================== */
   --shadow-icon: rgba(0, 0, 0, .18);
@@ -448,9 +455,11 @@ body::after {
 
 .card {
   position: relative;
-  border-radius: 10px;
-  border: 2.5px solid var(--grey);
+  border-radius: var(--bubble-radius);
+  border: var(--bubble-border-width) solid var(--grey);
+  padding: var(--bubble-padding);
   background: var(--control-bg-card);
+  backdrop-filter: blur(10px);
   box-shadow: 0 8px 20px var(--shadow-card);
   display: flex;
   min-width: 90px;
@@ -491,26 +500,19 @@ body::after {
 .card-content {
   width: 100%;
   height: 100%;
-  overflow: hidden;
-  border-radius: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 9px;
   font-size: 12px;
   text-align: center;
   line-height: 1.35;
 }
 
-.bubble.image .card-content {
-  padding: 0;
-}
-
 .bubble.image img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 16px;
   pointer-events: none;
 }
 
