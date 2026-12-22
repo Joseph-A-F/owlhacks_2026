@@ -1,0 +1,12 @@
+
+- The code should entirely be written in Typescript 
+- The code should prioritize readability over speed of coding. explicit and easy to read code, if a bit wordy, is favorable over single line expressions made to save length. 
+- it is recommended for responsibilities that can be easily bundled together, should either be in it's own module or in a class. 
+- Classes should only be responsible for one thing, and should be well named to reflect that one responsibility, delegate other tasks to other modules/classes as needed. 
+- variable names should not be abreviations. 
+- Classes, Functions and other code blocks should have comments denoting what they're for and how it works, initially in general terms, but then goes into technical detail about how it achieves it's purpose, unless it is unnessessary. 
+- Ternary Operator should be avoided 
+- a multiline solution for code logic that breaks down a single operation into something that can easily be read is preferred over a single line long one. 
+- Each interface member including variable should have documentation describing them unless it's obvious based on the name alone. 
+- Long functions should have comments that make it easier to see what part of process the code is at. 
+- But Long functions are somewhat discouraged unless breaking them up would lead to more disorgnaization, or harder to follow code. 
