@@ -340,6 +340,7 @@ export default function Bubble({ item }: BubbleProps) {
     return (
         <article
             className={`bubble ${item.type} ${isDragging ? 'dragging' : ''} ${isSelected ? 'selected' : ''}`}
+            data-bubble-path={item.path}
             title="Click to select • Shift/Cmd+click to multi-select • middle-click to focus • double-click to open"
             style={{ left: item.x || 0, top: item.y || 0 }}
             onPointerDown={handlePointerDownBubble}

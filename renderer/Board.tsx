@@ -6,7 +6,9 @@ import type { FileSystemItem } from './types';
 
 const IMAGE_FRAME_TOTAL = 29;
 const BUBBLE_LABEL_ALLOWANCE = 24;
-const MAX_FOCUS_ZOOM = 2.5;
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 8;
+const MAX_FOCUS_ZOOM = 8;
 const FOCUS_DURATION_MS = 350;
 
 interface ItemBounds {
@@ -14,6 +16,78 @@ interface ItemBounds {
   minY: number;
   maxX: number;
   maxY: number;
+}
+
+function getElementBoundsInContent(el: HTMLElement, content: HTMLElement): ItemBounds {
+  let left = 0;
+  let top = 0;
+  let node: HTMLElement | null = el;
+
+  while (node && node !== content) {
+    left += node.offsetLeft;
+    top += node.offsetTop;
+    const parent = node.offsetParent as HTMLElement | null;
+    if (parent && parent !== content) {
+      left += parent.clientLeft;
+      top += parent.clientTop;
+    }
+    node = parent;
+  }
+
+  return {
+    minX: left,
+    minY: top,
+    maxX: left + el.offsetWidth,
+    maxY: top + el.offsetHeight,
+  };
+}
+
+function getItemsBoundsFromDom(
+  items: FileSystemItem[],
+  content: HTMLElement | null,
+  includeLabel: boolean
+): ItemBounds | null {
+  if (items.length === 0) return null;
+
+  const bubbleByPath = new Map<string, HTMLElement>();
+  if (content) {
+    content.querySelectorAll<HTMLElement>('[data-bubble-path]').forEach(el => {
+      const bubblePath = el.dataset.bubblePath;
+      if (bubblePath) bubbleByPath.set(bubblePath, el);
+    });
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const item of items) {
+    const bubbleEl = bubbleByPath.get(item.path);
+    const cardEl = bubbleEl?.querySelector<HTMLElement>('.card');
+
+    if (content && cardEl) {
+      const cardBounds = getElementBoundsInContent(cardEl, content);
+      minX = Math.min(minX, cardBounds.minX);
+      minY = Math.min(minY, cardBounds.minY);
+      maxX = Math.max(maxX, cardBounds.maxX);
+      maxY = Math.max(maxY, cardBounds.maxY + (includeLabel ? BUBBLE_LABEL_ALLOWANCE : 0));
+      continue;
+    }
+
+    const left = item.x ?? 0;
+    const top = item.y ?? 0;
+    const width = item.width || DEFAULT_BUBBLE_SIZE;
+    const height = item.height || DEFAULT_BUBBLE_SIZE;
+    const extraBorder = item.type === 'image' ? IMAGE_FRAME_TOTAL : 0;
+
+    minX = Math.min(minX, left);
+    minY = Math.min(minY, top);
+    maxX = Math.max(maxX, left + width + extraBorder);
+    maxY = Math.max(maxY, top + height + extraBorder + (includeLabel ? BUBBLE_LABEL_ALLOWANCE : 0));
+  }
+
+  return { minX, minY, maxX, maxY };
 }
 
 function getItemsBounds(items: FileSystemItem[]): ItemBounds | null {
@@ -186,7 +260,10 @@ export default function Board() {
 
     const targetPathSet = new Set(focusRequest.paths);
     const items = useStore.getState().currentItems.filter(item => targetPathSet.has(item.path));
-    const bounds = getItemsBounds(items);
+    const isSingleFocus = items.length === 1;
+    const content = board.querySelector<HTMLElement>('#board-content');
+    // For single-item focus, center strictly on the card/image without shifting upward for the label.
+    const bounds = getItemsBoundsFromDom(items, content, !isSingleFocus);
     if (!bounds) return;
 
     const { minX, minY, maxX, maxY } = bounds;
@@ -197,11 +274,13 @@ export default function Board() {
 
     const boxWidth = Math.max(1, maxX - minX);
     const boxHeight = Math.max(1, maxY - minY);
-    const padding = Math.min(80, boardWidth * 0.12, boardHeight * 0.12);
+    const padding = isSingleFocus
+      ? Math.min(32, boardWidth * 0.08, boardHeight * 0.08)
+      : Math.min(64, boardWidth * 0.12, boardHeight * 0.12);
     const availWidth = Math.max(1, boardWidth - padding * 2);
     const availHeight = Math.max(1, boardHeight - padding * 2);
 
-    const targetZoom = clamp(Math.min(availWidth / boxWidth, availHeight / boxHeight), 0.1, MAX_FOCUS_ZOOM);
+    const targetZoom = clamp(Math.min(availWidth / boxWidth, availHeight / boxHeight), MIN_ZOOM, MAX_FOCUS_ZOOM);
     const centerX = (minX + maxX) / 2;
     const centerY = (minY + maxY) / 2;
 
@@ -226,7 +305,7 @@ export default function Board() {
       e.preventDefault();
       const oldZoom = zoom;
       const zoomFactor = Math.exp(-e.deltaY * 0.005);
-      const newZoom = clamp(zoom * zoomFactor, 0.1, 5);
+      const newZoom = clamp(zoom * zoomFactor, MIN_ZOOM, MAX_ZOOM);
 
       const rect = e.currentTarget.getBoundingClientRect();
       const mouseX = e.clientX - rect.left;
@@ -396,9 +475,9 @@ export default function Board() {
     transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
     ...(boardBounds
       ? {
-          width: `${Math.max(0, Math.ceil(boardBounds.maxX))}px`,
-          height: `${Math.max(0, Math.ceil(boardBounds.maxY))}px`,
-        }
+        width: `${Math.max(0, Math.ceil(boardBounds.maxX))}px`,
+        height: `${Math.max(0, Math.ceil(boardBounds.maxY))}px`,
+      }
       : {}),
   };
 
