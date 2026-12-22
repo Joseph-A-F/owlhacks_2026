@@ -27,29 +27,44 @@ function classify(fullPath, isDirectory) {
   return "other";
 }
 
-function safeReadState(rootPath) {
-  const statePath = path.join(rootPath, STATE_FILE);
+function getUserDataFile(fileName) {
+  return path.join(app.getPath("userData"), fileName);
+}
+
+function readJsonFile(filePath, fallback) {
   try {
-    return JSON.parse(fs.readFileSync(statePath, "utf8"));
+    return JSON.parse(fs.readFileSync(filePath, "utf8"));
   } catch {
-    return { version: 1, folders: {}, shortcuts: [] };
+    return fallback;
   }
 }
 
-function safeWriteState(rootPath, state) {
-  const statePath = path.join(rootPath, STATE_FILE);
-  fs.writeFileSync(statePath, JSON.stringify(state, null, 2), "utf8");
+function writeJsonFile(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
 }
 
-function relativeKey(rootPath, targetPath) {
-  const rel = path.relative(rootPath, targetPath);
-  return rel || ".";
+function readShortcuts() {
+  const shortcuts = readJsonFile(getUserDataFile("shortcuts.json"), []);
+  return Array.isArray(shortcuts) ? shortcuts : [];
 }
 
-function listFolder(rootPath, folderPath) {
-  const state = safeReadState(rootPath);
-  const folderKey = relativeKey(rootPath, folderPath);
-  const folderState = state.folders[folderKey] || { items: {}, order: [] };
+function writeShortcuts(shortcuts) {
+  writeJsonFile(getUserDataFile("shortcuts.json"), shortcuts);
+}
+
+function readLayouts() {
+  const layouts = readJsonFile(getUserDataFile("layouts.json"), {});
+  return layouts && typeof layouts === "object" && !Array.isArray(layouts) ? layouts : {};
+}
+
+function writeLayouts(layouts) {
+  writeJsonFile(getUserDataFile("layouts.json"), layouts);
+}
+
+function listFolder(folderPath) {
+  const layouts = readLayouts();
+  const folderState = layouts[folderPath] || { items: {}, order: [] };
 
   const entries = fs.readdirSync(folderPath, { withFileTypes: true })
     .filter((entry) => entry.name !== STATE_FILE)
@@ -93,13 +108,6 @@ function listFolder(rootPath, folderPath) {
     }
   }
   return ordered;
-}
-
-function ensureFolderState(state, folderKey) {
-  if (!state.folders[folderKey]) {
-    state.folders[folderKey] = { items: {}, order: [] };
-  }
-  return state.folders[folderKey];
 }
 
 function uniqueDestination(destFolder, originalName) {
@@ -171,8 +179,8 @@ ipcMain.handle("fs:deleteItem", async (_event, filePath) => {
 });
 
 
-ipcMain.handle("fs:list", async (_event, { rootPath, folderPath }) => {
-  return listFolder(rootPath, folderPath);
+ipcMain.handle("fs:list", async (_event, { folderPath }) => {
+  return listFolder(folderPath);
 });
 
 ipcMain.handle("fs:readText", async (_event, filePath) => {
@@ -219,8 +227,6 @@ ipcMain.handle("fs:createTemplate", async (_event, rootPath) => {
     }
   }
 
-  const state = safeReadState(rootPath);
-  safeWriteState(rootPath, state);
   return rootPath;
 });
 
@@ -238,31 +244,29 @@ ipcMain.handle("fs:copyEntriesInto", async (_event, { destFolder, sourcePaths })
   return sourcePaths.map((sourcePath) => copyEntryRecursive(sourcePath, destFolder));
 });
 
-ipcMain.handle("fs:saveLayout", async (_event, { rootPath, folderPath, items }) => {
-  const state = safeReadState(rootPath);
-  const folderKey = relativeKey(rootPath, folderPath);
-  const folderState = ensureFolderState(state, folderKey);
-
-  folderState.order = items.map((item) => item.name);
-  folderState.items = {};
+ipcMain.handle("fs:saveLayout", async (_event, { folderPath, items }) => {
+  const layouts = readLayouts();
+  const folderItems = {};
   for (const item of items) {
-    folderState.items[item.name] = {
-      x: Math.round(item.x),
-      y: Math.round(item.y),
-      width: Math.round(item.width),
-      height: Math.round(item.height),
+    folderItems[item.name] = {
+      x: Number.isFinite(item.x) ? Math.round(item.x) : null,
+      y: Number.isFinite(item.y) ? Math.round(item.y) : null,
+      width: Number.isFinite(item.width) ? Math.round(item.width) : 150,
+      height: Number.isFinite(item.height) ? Math.round(item.height) : 150,
     };
   }
-  safeWriteState(rootPath, state);
+  layouts[folderPath] = {
+    order: items.map((item) => item.name),
+    items: folderItems,
+  };
+  writeLayouts(layouts);
   return true;
 });
 
-ipcMain.handle("fs:getState", async (_event, rootPath) => safeReadState(rootPath));
+ipcMain.handle("shortcuts:get", async () => readShortcuts());
 
-ipcMain.handle("fs:saveShortcuts", async (_event, { rootPath, shortcuts }) => {
-  const state = safeReadState(rootPath);
-  state.shortcuts = shortcuts;
-  safeWriteState(rootPath, state);
+ipcMain.handle("shortcuts:save", async (_event, shortcuts) => {
+  writeShortcuts(Array.isArray(shortcuts) ? shortcuts : []);
   return true;
 });
 

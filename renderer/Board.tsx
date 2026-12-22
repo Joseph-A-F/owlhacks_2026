@@ -4,16 +4,16 @@ import Bubble from './Bubble';
 import { useStore } from './store';
 
 export default function Board() {
-  const root = useStore(state => state.root);
   const currentItems = useStore(state => state.currentItems);
   const currentFolderPath = useStore(state => state.stack[state.stack.length - 1]?.path ?? null);
+  const hasActiveFolder = currentFolderPath !== null;
   const panX = useStore(state => state.panX);
   const panY = useStore(state => state.panY);
   const zoom = useStore(state => state.zoom);
   const resetLayoutTrigger = useStore(state => state.resetLayoutTrigger);
   const setPan = useStore(state => state.setPan);
   const setZoom = useStore(state => state.setZoom);
-  const openRoot = useStore(state => state.openRoot);
+  const openFolder = useStore(state => state.openFolder);
   const refreshCurrentFolder = useStore(state => state.refreshCurrentFolder);
 
   const boardRef = useRef<HTMLElement>(null);
@@ -130,7 +130,7 @@ export default function Board() {
   const handleDrop = async (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
     setIsDragOver(false);
-    if (!root) return;
+    if (!hasActiveFolder) return;
 
     const paths = [];
     for (const file of Array.from(e.dataTransfer.files)) {
@@ -159,18 +159,20 @@ export default function Board() {
     }
   };
 
-  const handleChooseHome = async () => {
+  const handleChooseFolder = async () => {
     const chosen = await window.api.chooseFolder();
-    if (chosen) await openRoot(chosen);
+    if (chosen) await openFolder(chosen);
   };
 
   const handleQuickTemplate = async () => {
     const chosen = await window.api.chooseFolder();
     if (chosen) {
       await window.api.createTemplate(chosen);
-      await openRoot(chosen);
+      await openFolder(chosen);
     }
   };
+
+
 
   return (
     <section
@@ -183,15 +185,14 @@ export default function Board() {
       onPointerCancel={handlePointerUpOrCancel}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
-    >
+      onDrop={handleDrop}  >
       <div id="board-content" style={{ transform: `translate(${panX}px, ${panY}px) scale(${zoom})` }}>
-        {!root ? (
+        {!hasActiveFolder ? (
           <div className="welcome">
             <div className="welcome-bubble">🫧</div>
             <h1>Bubble File Manager</h1>
             <p>Turn your folders into a visual workspace.</p>
-            <button onClick={handleChooseHome}>Choose a folder to begin</button>
+            <button onClick={handleChooseFolder}>Choose a folder to begin</button>
             <button onClick={handleQuickTemplate}>Create a sample template</button>
           </div>
         ) : currentItems.length === 0 ? (

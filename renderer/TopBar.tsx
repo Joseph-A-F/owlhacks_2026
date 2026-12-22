@@ -17,7 +17,7 @@ export default function TopBar() {
                             className={`crumb ${index === stack.length - 1 ? 'active' : ''}`}
                             onClick={() => navigateTo(index)}
                         >
-                            {index === 0 ? "⌂ Home" : entry.name}
+                            {entry.name}
                         </button>
                         {index < stack.length - 1 && <span className="slash"> / </span>}
                     </React.Fragment>

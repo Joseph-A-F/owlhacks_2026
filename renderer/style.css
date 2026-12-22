@@ -207,10 +207,10 @@ body::after {
   letter-spacing: .5px;
 }
 
-.side-home,
-.shortcut,
+.shortcut.active,
 .add-shortcut,
-.action-button, .remove-shortcut {
+.action-button,
+.remove-shortcut {
   border: 1px solid var(--border-control);
   box-shadow: 
   inset 0px 1px 10px 1px var(--control-shine-soft),
@@ -224,18 +224,40 @@ body::after {
   font: inherit;
 }
 
-.side-home,
 .shortcut {
+  border: 1px solid transparent;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-primary);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: .15s ease;
+  font: inherit;
   text-align: left;
   padding: 10px 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.side-home:hover,
-.shortcut:hover,
-.add-shortcut:hover,
+.shortcut:hover {
+  background: var(--control-bg);
+}
+
+.shortcut.active:hover,
+.add-shortcut:hover:not(:disabled),
 .action-button:hover {
   background: var(--control-bg-hover);
   transform: translateY(-1px);
+}
+
+.sidebar-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .section-title {
@@ -243,13 +265,14 @@ body::after {
   letter-spacing: 1.5px;
   opacity: .55;
   margin: 12px 5px 2px;
+  text-transform: uppercase;
 }
 
-.shortcuts {
+.shortcuts,
+.recent-folders {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  overflow: auto;
 }
 
 .shortcut-row {
@@ -263,7 +286,16 @@ body::after {
   min-width: 0;
 }
 
+.shortcut-row .remove-shortcut {
+  opacity: 0;
+  pointer-events: none;
+}
 
+.shortcut-row:hover .remove-shortcut,
+.shortcut-row:focus-within .remove-shortcut {
+  opacity: 1;
+  pointer-events: auto;
+}
 
 .remove-shortcut:hover {
   background: var(--danger-hover);
@@ -273,9 +305,16 @@ body::after {
 .add-shortcut {
   width: 100%;
   height: 38px;
+  flex-shrink: 0;
   border-style: dashed;
   font-size: 18px;
   margin-top: 4px;
+}
+
+.add-shortcut:disabled {
+  opacity: .45;
+  cursor: default;
+  transform: none;
 }
 
 .sidebar-actions {
