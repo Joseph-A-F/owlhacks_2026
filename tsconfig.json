@@ -16,5 +16,5 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["renderer/**/*", "preload.js", "main.js"]
+  "include": ["renderer/**/*", "preload.js", "main/main.js"]
 }

@@ -1,5 +1,5 @@
 // =============================================================================
-// main.js — Electron's MAIN process
+// main/main.js — Electron's MAIN process
 // =============================================================================
 // This side has access to the real filesystem. The renderer (the UI) never
 // touches fs directly; it asks this file to do safe, specific operations via

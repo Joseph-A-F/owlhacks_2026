@@ -48,8 +48,9 @@ The actual files stay normal files on the computer. `.bubble-state.json` only re
 ```text
 bubble-file-manager/
 ├── package.json
-├── main.js                 # Filesystem + Electron main process
-├── preload.js              # Small safe bridge to main.js
+├── main/
+│   └── main.js             # Filesystem + Electron main process
+├── preload.js              # Small safe bridge to main/main.js
 ├── template-assets/        # Sample images copied into new templates
 └── renderer/
     ├── index.html          # UI structure
@@ -64,7 +65,7 @@ renderer.js
    ↓ window.api.listDir(...)
 preload.js
    ↓ IPC
-main.js
+main/main.js
    ↓ Node fs
 Your actual files/folders
 ```
@@ -73,7 +74,7 @@ Your actual files/folders
 
 **`preload.js`** is intentionally small. It exposes only the operations the webpage needs.
 
-**`main.js`** performs real filesystem operations. It is also where Electron creates the application window.
+**`main/main.js`** performs real filesystem operations. It is also where Electron creates the application window.
 
 ## Running during the hackathon
 

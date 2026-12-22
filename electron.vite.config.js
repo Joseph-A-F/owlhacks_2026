@@ -7,7 +7,7 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     build: {
       lib: {
-        entry: 'main.js'
+        entry: 'main/main.js'
       }
     }
   },

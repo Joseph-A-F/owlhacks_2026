@@ -29,17 +29,22 @@ interface InteractionState {
 }
 
 export default function Bubble({ item }: BubbleProps) {
-    const isSelected = useStore(state => state.selectedPaths.includes(item.path));
-    const updateItemPosition = useStore(state => state.updateItemPosition);
-    const updateItemSize = useStore(state => state.updateItemSize);
-    const setItemAspectRatio = useStore(state => state.setItemAspectRatio);
-    const setSelectedPaths = useStore(state => state.setSelectedPaths);
-    const toggleSelectItem = useStore(state => state.toggleSelectItem);
-    const requestFocusOnItems = useStore(state => state.requestFocusOnItems);
-    const navigateInto = useStore(state => state.navigateInto);
+    // Store subscriptions & actions
+    const isSelected = useStore(state => state.selectedPaths.includes(item.path)); // Root <article> className ('selected')
+    const updateItemPosition = useStore(state => state.updateItemPosition); // attachWindowListeners (dragging) and finishInteraction (Escape restore)
+    const updateItemSize = useStore(state => state.updateItemSize); // attachWindowListeners (resizing) and finishInteraction (Escape restore)
+    const setItemAspectRatio = useStore(state => state.setItemAspectRatio); // handleImageLoad
+    const setSelectedPaths = useStore(state => state.setSelectedPaths); // finishInteraction (click), handlePointerDownCard, handlePointerDownBubble
+    const toggleSelectItem = useStore(state => state.toggleSelectItem); // handlePointerDownCard (Shift/Cmd/Ctrl+click)
+    const requestFocusOnItems = useStore(state => state.requestFocusOnItems); // handlePointerDownBubble (middle-click)
+    const navigateInto = useStore(state => state.navigateInto); // handleDoubleClick (folders)
 
+    // Local UI state
+    // Base64 data URL fetched via IPC so image bubbles render without renderer fs access.
     const [imgSrc, setImgSrc] = useState<string>('');
+    // Preview snippet (or empty-file fallback) rendered inside text bubbles.
     const [textContent, setTextContent] = useState<string>('');
+    // Active pointer gesture for toggling dragging/resizing styles; mutable coordinates live in interactionRef to avoid re-renders on every move.
     const [interactionMode, setInteractionMode] = useState<InteractionMode>('idle');
 
     const isDragging = interactionMode === 'dragging';
