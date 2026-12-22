@@ -6,6 +6,7 @@ export interface FileSystemItem {
     y: number | null;
     width: number;
     height: number;
+    aspectRatio?: number;
     preview?: string;
 }
 

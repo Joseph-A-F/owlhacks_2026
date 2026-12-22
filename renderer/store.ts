@@ -17,6 +17,35 @@
 import { create } from 'zustand';
 import type { FileSystemItem, Shortcut, StackEntry } from './types';
 
+export const DEFAULT_BUBBLE_SIZE = 150;
+export const MIN_BUBBLE_SIZE = 90;
+export const MAX_BUBBLE_SIZE = 420;
+
+export function clamp(value: number, min: number, max: number): number {
+    return Math.max(min, Math.min(max, value));
+}
+
+export function getImageDimensions(
+    aspectRatio: number,
+    majorSide = DEFAULT_BUBBLE_SIZE
+): { width: number; height: number } {
+    if (!Number.isFinite(aspectRatio) || aspectRatio <= 0) {
+        const size = Math.round(clamp(majorSide, MIN_BUBBLE_SIZE, MAX_BUBBLE_SIZE));
+        return { width: size, height: size };
+    }
+
+    const clampedMajor = clamp(majorSide, MIN_BUBBLE_SIZE, MAX_BUBBLE_SIZE);
+    if (aspectRatio >= 1) {
+        const width = Math.round(clampedMajor);
+        const height = Math.max(1, Math.round(width / aspectRatio));
+        return { width, height };
+    } else {
+        const height = Math.round(clampedMajor);
+        const width = Math.max(1, Math.round(height * aspectRatio));
+        return { width, height };
+    }
+}
+
 function getFolderName(folderPath: string): string {
     const trimmed = folderPath.replace(/[\\/]+$/, '');
     return trimmed.split(/[\\/]/).pop() || folderPath;
@@ -34,6 +63,11 @@ function recordRecentFolder(
         return recentFolders;
     }
     return [...recentFolders, folder];
+}
+
+export interface FocusRequest {
+    paths: string[];
+    id: number;
 }
 
 interface AppState {
@@ -54,6 +88,10 @@ interface AppState {
     zoom: number;
     /** Incremented to request that Board re-align all bubbles into a grid. */
     resetLayoutTrigger: number;
+    /** Paths of currently selected bubbles inside the active folder. */
+    selectedPaths: string[];
+    /** One-shot request for Board to pan/zoom to frame specific bubble paths. */
+    focusRequest: FocusRequest | null;
 
     /** Updates the canvas pan offsets in screen pixels. */
     setPan: (x: number, y: number) => void;
@@ -63,6 +101,16 @@ interface AppState {
     setCurrentItems: (items: FileSystemItem[]) => void;
     /** Signals Board to align all bubbles in the active folder into a grid. */
     triggerResetLayout: () => void;
+    /** Replaces the current bubble selection. */
+    setSelectedPaths: (paths: string[]) => void;
+    /** Toggles a bubble path in the current selection. */
+    toggleSelectItem: (path: string) => void;
+    /** Clears all selected bubbles. */
+    clearSelection: () => void;
+    /** Requests that Board pan and zoom to frame the given bubble paths. */
+    requestFocusOnItems: (paths: string[]) => void;
+    /** Clears the pending focus request after Board processes it. */
+    clearFocusRequest: () => void;
     /** Loads app-persisted shortcuts from the main process. */
     loadShortcuts: () => Promise<void>;
     /** Opens a folder as the base of the breadcrumb stack, loads its items, records it if unpinned, and resets pan/zoom. */
@@ -77,6 +125,8 @@ interface AppState {
     updateItemPosition: (path: string, x: number, y: number) => void;
     /** Updates a single bubble's in-memory width and height without writing to disk. */
     updateItemSize: (path: string, width: number, height: number) => void;
+    /** Stores an image bubble's intrinsic aspect ratio and snaps its dimensions to match while preserving scale. */
+    setItemAspectRatio: (path: string, aspectRatio: number) => void;
     /** Persists the active folder's current item positions and sizes via `window.api.saveLayout`. */
     saveLayout: () => void;
     /** Pins the active folder as a sidebar shortcut (if not already present), removes it from recents, and persists shortcuts. */
@@ -98,11 +148,28 @@ export const useStore = create<AppState>()((set, get) => ({
     panY: 0,
     zoom: 1,
     resetLayoutTrigger: 0,
+    selectedPaths: [],
+    focusRequest: null,
 
     setPan: (x, y) => set({ panX: x, panY: y }),
     setZoom: (z) => set({ zoom: z }),
     setCurrentItems: (items) => set({ currentItems: items }),
     triggerResetLayout: () => set((state) => ({ resetLayoutTrigger: state.resetLayoutTrigger + 1 })),
+    setSelectedPaths: (paths) => set({ selectedPaths: Array.from(new Set(paths)) }),
+    toggleSelectItem: (path) => set((state) => ({
+        selectedPaths: state.selectedPaths.includes(path)
+            ? state.selectedPaths.filter(itemPath => itemPath !== path)
+            : [...state.selectedPaths, path],
+    })),
+    clearSelection: () => set((state) => (state.selectedPaths.length === 0 ? state : { selectedPaths: [] })),
+    requestFocusOnItems: (paths) => {
+        const uniquePaths = Array.from(new Set(paths));
+        if (uniquePaths.length === 0) return;
+        set((state) => ({
+            focusRequest: { paths: uniquePaths, id: (state.focusRequest?.id ?? 0) + 1 },
+        }));
+    },
+    clearFocusRequest: () => set({ focusRequest: null }),
 
     loadShortcuts: async () => {
         const saved = await window.api.getShortcuts();
@@ -118,6 +185,8 @@ export const useStore = create<AppState>()((set, get) => ({
             stack: [folder],
             currentItems: items,
             recentFolders: recordRecentFolder(state.recentFolders, state.shortcuts, folder),
+            selectedPaths: [],
+            focusRequest: null,
             panX: 0,
             panY: 0,
             zoom: 1,
@@ -134,7 +203,7 @@ export const useStore = create<AppState>()((set, get) => ({
         get().saveLayout();
         const newStack = stack.slice(0, index + 1);
         const items = await window.api.listDir(newStack[newStack.length - 1].path);
-        set({ stack: newStack, currentItems: items, panX: 0, panY: 0, zoom: 1 });
+        set({ stack: newStack, currentItems: items, selectedPaths: [], focusRequest: null, panX: 0, panY: 0, zoom: 1 });
     },
 
     navigateInto: async (item) => {
@@ -147,6 +216,8 @@ export const useStore = create<AppState>()((set, get) => ({
             stack: [...stack, entry],
             currentItems: items,
             recentFolders: recordRecentFolder(state.recentFolders, state.shortcuts, entry),
+            selectedPaths: [],
+            focusRequest: null,
             panX: 0,
             panY: 0,
             zoom: 1,
@@ -167,6 +238,31 @@ export const useStore = create<AppState>()((set, get) => ({
                 item.path === path ? { ...item, width, height } : item
             )
         }));
+    },
+
+    setItemAspectRatio: (path, aspectRatio) => {
+        if (!Number.isFinite(aspectRatio) || aspectRatio <= 0) return;
+        set((state) => {
+            let changed = false;
+            const currentItems = state.currentItems.map(item => {
+                if (item.path !== path || item.type !== 'image') return item;
+                const currentMajor = Math.max(
+                    item.width || DEFAULT_BUBBLE_SIZE,
+                    item.height || DEFAULT_BUBBLE_SIZE
+                );
+                const { width, height } = getImageDimensions(aspectRatio, currentMajor);
+                if (
+                    item.aspectRatio === aspectRatio &&
+                    item.width === width &&
+                    item.height === height
+                ) {
+                    return item;
+                }
+                changed = true;
+                return { ...item, aspectRatio, width, height };
+            });
+            return changed ? { currentItems } : state;
+        });
     },
 
     saveLayout: () => {
@@ -215,7 +311,23 @@ export const useStore = create<AppState>()((set, get) => ({
         if (stack.length === 0) return;
         const currentFolder = stack[stack.length - 1];
         const items = await window.api.listDir(currentFolder.path);
-        set({ currentItems: items });
+        set((state) => {
+            const knownRatios = new Map(
+                state.currentItems
+                    .filter(item => item.aspectRatio !== undefined)
+                    .map(item => [item.path, item.aspectRatio as number])
+            );
+            const validPaths = new Set(items.map((item: FileSystemItem) => item.path));
+            return {
+                currentItems: items.map((item: FileSystemItem) => {
+                    const ratio = knownRatios.get(item.path);
+                    return item.type === 'image' && ratio !== undefined
+                        ? { ...item, aspectRatio: ratio }
+                        : item;
+                }),
+                selectedPaths: state.selectedPaths.filter(path => validPaths.has(path)),
+            };
+        });
     }
 }));
 

@@ -1,7 +1,12 @@
 import type { DragEvent, PointerEvent } from 'react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Bubble from './Bubble';
-import { useStore } from './store';
+import { clamp, DEFAULT_BUBBLE_SIZE, getImageDimensions, useStore } from './store';
+
+const IMAGE_BORDER_TOTAL = 5;
+const BUBBLE_LABEL_ALLOWANCE = 24;
+const MAX_FOCUS_ZOOM = 2.5;
+const FOCUS_DURATION_MS = 350;
 
 export default function Board() {
   const currentItems = useStore(state => state.currentItems);
@@ -11,37 +16,58 @@ export default function Board() {
   const panY = useStore(state => state.panY);
   const zoom = useStore(state => state.zoom);
   const resetLayoutTrigger = useStore(state => state.resetLayoutTrigger);
+  const focusRequest = useStore(state => state.focusRequest);
   const setPan = useStore(state => state.setPan);
   const setZoom = useStore(state => state.setZoom);
+  const clearSelection = useStore(state => state.clearSelection);
+  const clearFocusRequest = useStore(state => state.clearFocusRequest);
   const openFolder = useStore(state => state.openFolder);
   const refreshCurrentFolder = useStore(state => state.refreshCurrentFolder);
 
   const boardRef = useRef<HTMLElement>(null);
   const lastFolderPathRef = useRef<string | null>(null);
   const lastResetTriggerRef = useRef(resetLayoutTrigger);
+  const focusTimeoutRef = useRef<number | null>(null);
 
   const [isPanning, setIsPanning] = useState(false);
+  const [isFocusing, setIsFocusing] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [isDragOver, setIsDragOver] = useState(false);
   const [ripple, setRipple] = useState<{ x: number, y: number } | null>(null);
+
+  const stopFocusAnimation = useCallback(() => {
+    if (focusTimeoutRef.current !== null) {
+      window.clearTimeout(focusTimeoutRef.current);
+      focusTimeoutRef.current = null;
+    }
+    setIsFocusing(false);
+  }, []);
+
+  useEffect(() => stopFocusAnimation, [stopFocusAnimation]);
 
   const alignBubblesInGrid = useCallback(() => {
     const { currentItems: items, setCurrentItems, setPan: updatePan, setZoom: updateZoom, saveLayout } = useStore.getState();
     if (items.length === 0) return;
 
     const gap = 24;
-    const defaultSize = 150;
+    const defaultSize = DEFAULT_BUBBLE_SIZE;
     const padding = 25;
     const boardWidth = boardRef.current?.clientWidth ?? 0;
     const cols = Math.max(1, Math.floor((boardWidth - 40) / (defaultSize + gap)));
 
-    const aligned = items.map((item, index) => ({
-      ...item,
-      x: padding + (index % cols) * (defaultSize + gap),
-      y: padding + Math.floor(index / cols) * (defaultSize + gap),
-      width: defaultSize,
-      height: defaultSize,
-    }));
+    const aligned = items.map((item, index) => {
+      const size = item.type === 'image' && item.aspectRatio
+        ? getImageDimensions(item.aspectRatio, defaultSize)
+        : { width: defaultSize, height: defaultSize };
+
+      return {
+        ...item,
+        x: padding + (index % cols) * (defaultSize + gap),
+        y: padding + Math.floor(index / cols) * (defaultSize + gap),
+        width: size.width,
+        height: size.height,
+      };
+    });
 
     setCurrentItems(aligned);
     updatePan(0, 0);
@@ -70,9 +96,66 @@ export default function Board() {
     }
   }, [resetLayoutTrigger, alignBubblesInGrid]);
 
-  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+  useEffect(() => {
+    if (!focusRequest) return;
+    clearFocusRequest();
+
+    const board = boardRef.current;
+    if (!board) return;
+
+    const targetPathSet = new Set(focusRequest.paths);
+    const items = useStore.getState().currentItems.filter(item => targetPathSet.has(item.path));
+    if (items.length === 0) return;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (const item of items) {
+      const left = item.x ?? 0;
+      const top = item.y ?? 0;
+      const width = item.width || DEFAULT_BUBBLE_SIZE;
+      const height = item.height || DEFAULT_BUBBLE_SIZE;
+      const extraBorder = item.type === 'image' ? IMAGE_BORDER_TOTAL : 0;
+
+      minX = Math.min(minX, left);
+      minY = Math.min(minY, top);
+      maxX = Math.max(maxX, left + width + extraBorder);
+      maxY = Math.max(maxY, top + height + extraBorder + BUBBLE_LABEL_ALLOWANCE);
+    }
+
+    const boardWidth = board.clientWidth;
+    const boardHeight = board.clientHeight;
+    if (boardWidth <= 0 || boardHeight <= 0) return;
+
+    const boxWidth = Math.max(1, maxX - minX);
+    const boxHeight = Math.max(1, maxY - minY);
+    const padding = Math.min(80, boardWidth * 0.12, boardHeight * 0.12);
+    const availWidth = Math.max(1, boardWidth - padding * 2);
+    const availHeight = Math.max(1, boardHeight - padding * 2);
+
+    const targetZoom = clamp(Math.min(availWidth / boxWidth, availHeight / boxHeight), 0.1, MAX_FOCUS_ZOOM);
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+
+    const targetPanX = boardWidth / 2 - centerX * targetZoom;
+    const targetPanY = boardHeight / 2 - centerY * targetZoom;
+
+    if (focusTimeoutRef.current !== null) {
+      window.clearTimeout(focusTimeoutRef.current);
+    }
+    setIsFocusing(true);
+    setZoom(targetZoom);
+    setPan(targetPanX, targetPanY);
+    focusTimeoutRef.current = window.setTimeout(() => {
+      focusTimeoutRef.current = null;
+      setIsFocusing(false);
+    }, FOCUS_DURATION_MS);
+  }, [focusRequest, clearFocusRequest, setPan, setZoom]);
 
   const handleWheel = (e: React.WheelEvent<HTMLElement>) => {
+    stopFocusAnimation();
     if (e.ctrlKey || e.metaKey || (e.deltaZ !== undefined && Math.abs(e.deltaY) < 1)) {
       e.preventDefault();
       const oldZoom = zoom;
@@ -96,6 +179,10 @@ export default function Board() {
   const handlePointerDown = (e: PointerEvent<HTMLElement>) => {
     const target = e.target as HTMLElement;
     if (target.classList.contains("board") || target.id === "board-content" || target.closest(".empty-state") || (target.closest(".welcome") && target.tagName !== "BUTTON")) {
+      stopFocusAnimation();
+      if (e.button === 0) {
+        clearSelection();
+      }
       setIsPanning(true);
       setPanStart({ x: e.clientX - panX, y: e.clientY - panY });
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -186,7 +273,11 @@ export default function Board() {
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}  >
-      <div id="board-content" style={{ transform: `translate(${panX}px, ${panY}px) scale(${zoom})` }}>
+      <div
+        id="board-content"
+        className={isFocusing ? 'focusing' : undefined}
+        style={{ transform: `translate(${panX}px, ${panY}px) scale(${zoom})` }}
+      >
         {!hasActiveFolder ? (
           <div className="welcome">
             <div className="welcome-bubble">🫧</div>

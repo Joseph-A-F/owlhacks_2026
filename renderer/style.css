@@ -413,6 +413,14 @@ body::after {
   min-height: 0;
 }
 
+#board-content {
+  transform-origin: 0 0;
+}
+
+#board-content.focusing {
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .board.drag-over {
   background: var(--blue-drag-bg);
   box-shadow: inset 0 0 0 3px var(--blue-drag-ring);
@@ -449,6 +457,10 @@ body::after {
   box-shadow: 0 13px 27px var(--shadow-card-hover);
 }
 
+.bubble.selected .card {
+  box-shadow: 0 0 0 3px var(--text-primary), 0 13px 27px var(--shadow-card-hover);
+}
+
 .bubble.folder .card {
   border-color: var(--orange-d);
   background: var(--orange-bg);
@@ -457,6 +469,9 @@ body::after {
 .bubble.image .card {
   border-color: var(--blue-d);
   background: var(--blue-bg);
+  box-sizing: content-box;
+  min-width: 0;
+  min-height: 0;
 }
 
 .bubble.text .card {
