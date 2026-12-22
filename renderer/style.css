@@ -409,11 +409,15 @@ body::after {
 .board {
   flex: 1;
   position: relative;
-  overflow: auto;
+  overflow: hidden;
+  overscroll-behavior: none;
   min-height: 0;
 }
 
 #board-content {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
   transform-origin: 0 0;
 }
 

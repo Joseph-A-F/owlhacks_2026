@@ -1,12 +1,44 @@
 import type { DragEvent, PointerEvent } from 'react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Bubble from './Bubble';
 import { clamp, DEFAULT_BUBBLE_SIZE, getImageDimensions, useStore } from './store';
+import type { FileSystemItem } from './types';
 
 const IMAGE_BORDER_TOTAL = 5;
 const BUBBLE_LABEL_ALLOWANCE = 24;
 const MAX_FOCUS_ZOOM = 2.5;
 const FOCUS_DURATION_MS = 350;
+
+interface ItemBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function getItemsBounds(items: FileSystemItem[]): ItemBounds | null {
+  if (items.length === 0) return null;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const item of items) {
+    const left = item.x ?? 0;
+    const top = item.y ?? 0;
+    const width = item.width || DEFAULT_BUBBLE_SIZE;
+    const height = item.height || DEFAULT_BUBBLE_SIZE;
+    const extraBorder = item.type === 'image' ? IMAGE_BORDER_TOTAL : 0;
+
+    minX = Math.min(minX, left);
+    minY = Math.min(minY, top);
+    maxX = Math.max(maxX, left + width + extraBorder);
+    maxY = Math.max(maxY, top + height + extraBorder + BUBBLE_LABEL_ALLOWANCE);
+  }
+
+  return { minX, minY, maxX, maxY };
+}
 
 export default function Board() {
   const currentItems = useStore(state => state.currentItems);
@@ -29,11 +61,60 @@ export default function Board() {
   const lastResetTriggerRef = useRef(resetLayoutTrigger);
   const focusTimeoutRef = useRef<number | null>(null);
 
-  const [isPanning, setIsPanning] = useState(false);
   const [isFocusing, setIsFocusing] = useState(false);
-  const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [isDragOver, setIsDragOver] = useState(false);
   const [ripple, setRipple] = useState<{ x: number, y: number } | null>(null);
+  const panStateRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    buttonMask: number;
+    offsetX: number;
+    offsetY: number;
+  }>({ active: false, pointerId: null, buttonMask: 0, offsetX: 0, offsetY: 0 });
+  const removePanListenersRef = useRef<(() => void) | null>(null);
+
+  const releaseBoardCapture = useCallback((pointerId: number | null) => {
+    const board = boardRef.current;
+    if (!board || pointerId === null) return;
+    try {
+      if (board.hasPointerCapture(pointerId)) {
+        board.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Capture may already have been released by the browser.
+    }
+  }, []);
+
+  const detachPanListeners = useCallback(() => {
+    if (removePanListenersRef.current) {
+      removePanListenersRef.current();
+      removePanListenersRef.current = null;
+    }
+  }, []);
+
+  const finishPanning = useCallback((pointerId?: number) => {
+    const current = panStateRef.current;
+    if (!current.active) return;
+    if (pointerId !== undefined && current.pointerId !== null && pointerId !== current.pointerId) {
+      return;
+    }
+    const activePointerId = current.pointerId;
+    current.active = false;
+    current.pointerId = null;
+    current.buttonMask = 0;
+    detachPanListeners();
+    releaseBoardCapture(activePointerId);
+  }, [detachPanListeners, releaseBoardCapture]);
+
+  useEffect(() => {
+    return () => {
+      detachPanListeners();
+      releaseBoardCapture(panStateRef.current.pointerId);
+      panStateRef.current.active = false;
+      panStateRef.current.pointerId = null;
+      panStateRef.current.buttonMask = 0;
+    };
+  }, [detachPanListeners, releaseBoardCapture]);
 
   const stopFocusAnimation = useCallback(() => {
     if (focusTimeoutRef.current !== null) {
@@ -105,25 +186,10 @@ export default function Board() {
 
     const targetPathSet = new Set(focusRequest.paths);
     const items = useStore.getState().currentItems.filter(item => targetPathSet.has(item.path));
-    if (items.length === 0) return;
+    const bounds = getItemsBounds(items);
+    if (!bounds) return;
 
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    for (const item of items) {
-      const left = item.x ?? 0;
-      const top = item.y ?? 0;
-      const width = item.width || DEFAULT_BUBBLE_SIZE;
-      const height = item.height || DEFAULT_BUBBLE_SIZE;
-      const extraBorder = item.type === 'image' ? IMAGE_BORDER_TOTAL : 0;
-
-      minX = Math.min(minX, left);
-      minY = Math.min(minY, top);
-      maxX = Math.max(maxX, left + width + extraBorder);
-      maxY = Math.max(maxY, top + height + extraBorder + BUBBLE_LABEL_ALLOWANCE);
-    }
+    const { minX, minY, maxX, maxY } = bounds;
 
     const boardWidth = board.clientWidth;
     const boardHeight = board.clientHeight;
@@ -183,23 +249,81 @@ export default function Board() {
       if (e.button === 0) {
         clearSelection();
       }
-      setIsPanning(true);
-      setPanStart({ x: e.clientX - panX, y: e.clientY - panY });
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      if (panStateRef.current.active) {
+        finishPanning();
+      }
+
+      const buttonMask = e.button === 0 ? 1 : e.button === 1 ? 4 : e.button === 2 ? 2 : 0;
+      const { panX: currentPanX, panY: currentPanY } = useStore.getState();
+      panStateRef.current = {
+        active: true,
+        pointerId: e.pointerId,
+        buttonMask,
+        offsetX: e.clientX - currentPanX,
+        offsetY: e.clientY - currentPanY,
+      };
+
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      } catch {
+        // Window listeners still drive and terminate panning cleanly if capture fails.
+      }
+
+      const handleWindowPointerMove = (moveEvent: globalThis.PointerEvent) => {
+        const current = panStateRef.current;
+        if (!current.active || current.pointerId !== moveEvent.pointerId) return;
+        if (
+          moveEvent.pointerType === 'mouse' &&
+          (current.buttonMask === 0 ? moveEvent.buttons === 0 : (moveEvent.buttons & current.buttonMask) === 0)
+        ) {
+          finishPanning(moveEvent.pointerId);
+          return;
+        }
+        setPan(moveEvent.clientX - current.offsetX, moveEvent.clientY - current.offsetY);
+      };
+
+      const handleWindowPointerUpOrCancel = (endEvent: globalThis.PointerEvent) => {
+        finishPanning(endEvent.pointerId);
+      };
+
+      const handleWindowBlur = () => {
+        finishPanning();
+      };
+
+      const handleWindowContextMenu = () => {
+        finishPanning();
+      };
+
+      const handleVisibilityChange = () => {
+        if (document.hidden) finishPanning();
+      };
+
+      const handleWindowKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === 'Escape') finishPanning();
+      };
+
+      window.addEventListener('pointermove', handleWindowPointerMove);
+      window.addEventListener('pointerup', handleWindowPointerUpOrCancel);
+      window.addEventListener('pointercancel', handleWindowPointerUpOrCancel);
+      window.addEventListener('blur', handleWindowBlur);
+      window.addEventListener('contextmenu', handleWindowContextMenu);
+      window.addEventListener('keydown', handleWindowKeyDown);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      removePanListenersRef.current = () => {
+        window.removeEventListener('pointermove', handleWindowPointerMove);
+        window.removeEventListener('pointerup', handleWindowPointerUpOrCancel);
+        window.removeEventListener('pointercancel', handleWindowPointerUpOrCancel);
+        window.removeEventListener('blur', handleWindowBlur);
+        window.removeEventListener('contextmenu', handleWindowContextMenu);
+        window.removeEventListener('keydown', handleWindowKeyDown);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      };
     }
   };
 
-  const handlePointerMove = (e: PointerEvent<HTMLElement>) => {
-    if (isPanning) {
-      setPan(e.clientX - panStart.x, e.clientY - panStart.y);
-    }
-  };
-
-  const handlePointerUpOrCancel = (e: PointerEvent<HTMLElement>) => {
-    if (isPanning) {
-      setIsPanning(false);
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    }
+  const handleLostPointerCapture = (e: PointerEvent<HTMLElement>) => {
+    finishPanning(e.pointerId);
   };
 
   const handleDragOver = (e: DragEvent<HTMLElement>) => {
@@ -261,22 +385,37 @@ export default function Board() {
 
 
 
+  // Derive canvas dimensions from item metadata rather than mounted DOM nodes
+  // so board size stays stable even if offscreen bubbles are unmounted later.
+  const boardBounds = useMemo(
+    () => (hasActiveFolder ? getItemsBounds(currentItems) : null),
+    [hasActiveFolder, currentItems]
+  );
+
+  const boardContentStyle: React.CSSProperties = {
+    transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
+    ...(boardBounds
+      ? {
+          width: `${Math.max(0, Math.ceil(boardBounds.maxX))}px`,
+          height: `${Math.max(0, Math.ceil(boardBounds.maxY))}px`,
+        }
+      : {}),
+  };
+
   return (
     <section
       ref={boardRef}
       className={`board ${isDragOver ? 'drag-over' : ''}`}
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUpOrCancel}
-      onPointerCancel={handlePointerUpOrCancel}
+      onLostPointerCapture={handleLostPointerCapture}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}  >
       <div
         id="board-content"
         className={isFocusing ? 'focusing' : undefined}
-        style={{ transform: `translate(${panX}px, ${panY}px) scale(${zoom})` }}
+        style={boardContentStyle}
       >
         {!hasActiveFolder ? (
           <div className="welcome">
