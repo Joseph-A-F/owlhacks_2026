@@ -321,7 +321,8 @@ export default function Bubble({ item }: BubbleProps) {
     };
 
     const handlePointerDownBubble = (e: ReactPointerEvent<HTMLElement>) => {
-        if (e.button !== 1) return;
+        // Button 1 is the middle mouse button (0 = primary/left, 1 = middle, 2 = secondary/right).
+        if (!(e.button == 1 || e.button == 2)) return;
         e.preventDefault();
         e.stopPropagation();
 
@@ -351,6 +352,7 @@ export default function Bubble({ item }: BubbleProps) {
             onPointerDown={handlePointerDownBubble}
             onAuxClick={handleAuxClickBubble}
             onDoubleClick={handleDoubleClick}
+            
         >
             <div
                 ref={cardRef}

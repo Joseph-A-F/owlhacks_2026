@@ -1,7 +1,7 @@
 // =============================================================================
 // store.ts — Central Zustand state store for the renderer.
 //
-// Holds the breadcrumb navigation stack, current folder's bubble items,
+// Holds the active folder path, current folder's bubble items,
 // app-persisted pinned shortcuts, temporary session-only visited folders, and
 // canvas pan/zoom viewport state.
 //
@@ -15,7 +15,8 @@
 // =============================================================================
 
 import { create } from 'zustand';
-import type { FileSystemItem, Shortcut, StackEntry } from './types';
+import { getFolderName } from './paths';
+import type { FileSystemItem, Shortcut } from './types';
 
 export const DEFAULT_BUBBLE_SIZE = 150;
 export const MIN_BUBBLE_SIZE = 90;
@@ -46,11 +47,6 @@ export function getImageDimensions(
     }
 }
 
-function getFolderName(folderPath: string): string {
-    const trimmed = folderPath.replace(/[\\/]+$/, '');
-    return trimmed.split(/[\\/]/).pop() || folderPath;
-}
-
 function recordRecentFolder(
     recentFolders: Shortcut[],
     shortcuts: Shortcut[],
@@ -71,8 +67,8 @@ export interface FocusRequest {
 }
 
 interface AppState {
-    /** Breadcrumb trail from the opened folder (`stack[0]`) to the active folder (`stack[stack.length - 1]`). */
-    stack: StackEntry[];
+    /** Absolute filesystem path of the active folder (`null` when no folder is open). */
+    currentPath: string | null;
     /** Files and subfolders inside the active folder, including their bubble positions and dimensions. */
     currentItems: FileSystemItem[];
     /** User-pinned sidebar shortcuts, stored as absolute paths and persisted by the app. */
@@ -113,13 +109,11 @@ interface AppState {
     clearFocusRequest: () => void;
     /** Loads app-persisted shortcuts from the main process. */
     loadShortcuts: () => Promise<void>;
-    /** Opens a folder as the base of the breadcrumb stack, loads its items, records it if unpinned, and resets pan/zoom. */
+    /** Opens a folder as the active directory, loads its items, records it if unpinned, and resets pan/zoom. */
     openFolder: (folderPath: string) => Promise<void>;
     /** Opens a pinned shortcut folder. */
     openShortcut: (shortcut: Shortcut) => Promise<void>;
-    /** Jumps back to the breadcrumb entry at `index`, reloads its items, and resets pan/zoom. */
-    navigateTo: (index: number) => Promise<void>;
-    /** Pushes a subfolder onto `stack`, loads its items, records it if unpinned, and resets pan/zoom. */
+    /** Navigates into a subfolder, loads its items, records it if unpinned, and resets pan/zoom. */
     navigateInto: (item: FileSystemItem) => Promise<void>;
     /** Updates a single bubble's in-memory coordinates without writing to disk. */
     updateItemPosition: (path: string, x: number, y: number) => void;
@@ -133,14 +127,16 @@ interface AppState {
     addShortcutToCurrentFolder: () => Promise<void>;
     /** Removes the shortcut matching `path`, persists the updated list, and keeps it in recents if currently open. */
     removeShortcut: (path: string) => Promise<void>;
+    /** Moves the shortcut matching `fromPath` to `targetIndex` and persists the updated order. */
+    reorderShortcut: (fromPath: string, targetIndex: number) => Promise<void>;
     /** Removes a folder from the temporary session-only recent list. */
     removeRecentFolder: (path: string) => void;
-    /** Re-reads the active folder's contents from disk without resetting the navigation stack or viewport. */
+    /** Re-reads the active folder's contents from disk without resetting the viewport. */
     refreshCurrentFolder: () => Promise<void>;
 }
 
 export const useStore = create<AppState>()((set, get) => ({
-    stack: [],
+    currentPath: null,
     currentItems: [],
     shortcuts: [],
     recentFolders: [],
@@ -182,7 +178,7 @@ export const useStore = create<AppState>()((set, get) => ({
         const folder = { name: getFolderName(folderPath), path: folderPath };
 
         set((state) => ({
-            stack: [folder],
+            currentPath: folderPath,
             currentItems: items,
             recentFolders: recordRecentFolder(state.recentFolders, state.shortcuts, folder),
             selectedPaths: [],
@@ -197,31 +193,9 @@ export const useStore = create<AppState>()((set, get) => ({
         await get().openFolder(shortcut.path);
     },
 
-    navigateTo: async (index) => {
-        const { stack } = get();
-        if (stack.length === 0 || index < 0 || index >= stack.length) return;
-        get().saveLayout();
-        const newStack = stack.slice(0, index + 1);
-        const items = await window.api.listDir(newStack[newStack.length - 1].path);
-        set({ stack: newStack, currentItems: items, selectedPaths: [], focusRequest: null, panX: 0, panY: 0, zoom: 1 });
-    },
-
     navigateInto: async (item) => {
-        const { stack } = get();
-        if (stack.length === 0) return;
-        get().saveLayout();
-        const entry = { name: item.name, path: item.path };
-        const items = await window.api.listDir(item.path);
-        set((state) => ({
-            stack: [...stack, entry],
-            currentItems: items,
-            recentFolders: recordRecentFolder(state.recentFolders, state.shortcuts, entry),
-            selectedPaths: [],
-            focusRequest: null,
-            panX: 0,
-            panY: 0,
-            zoom: 1,
-        }));
+        if (!get().currentPath) return;
+        await get().openFolder(item.path);
     },
 
     updateItemPosition: (path, x, y) => {
@@ -266,23 +240,21 @@ export const useStore = create<AppState>()((set, get) => ({
     },
 
     saveLayout: () => {
-        const { stack, currentItems } = get();
-        if (stack.length === 0) return;
-        const currentFolder = stack[stack.length - 1];
-        window.api.saveLayout(currentFolder.path, currentItems).catch(console.error);
+        const { currentPath, currentItems } = get();
+        if (!currentPath) return;
+        window.api.saveLayout(currentPath, currentItems).catch(console.error);
     },
 
     addShortcutToCurrentFolder: async () => {
-        const { stack, shortcuts } = get();
-        if (stack.length === 0) return;
-        const currentFolder = stack[stack.length - 1];
+        const { currentPath, shortcuts } = get();
+        if (!currentPath) return;
 
-        if (!shortcuts.some(item => item.path === currentFolder.path)) {
-            const newShortcuts = [...shortcuts, { name: currentFolder.name, path: currentFolder.path }];
+        if (!shortcuts.some(item => item.path === currentPath)) {
+            const newShortcuts = [...shortcuts, { name: getFolderName(currentPath), path: currentPath }];
             await window.api.saveShortcuts(newShortcuts);
             set((state) => ({
                 shortcuts: newShortcuts,
-                recentFolders: state.recentFolders.filter(item => item.path !== currentFolder.path),
+                recentFolders: state.recentFolders.filter(item => item.path !== currentPath),
             }));
         }
     },
@@ -292,12 +264,34 @@ export const useStore = create<AppState>()((set, get) => ({
         const newShortcuts = shortcuts.filter(item => item.path !== pathToRemove);
         await window.api.saveShortcuts(newShortcuts);
         set((state) => {
-            const currentFolder = state.stack[state.stack.length - 1];
-            const recentFolders = currentFolder && currentFolder.path === pathToRemove
-                ? recordRecentFolder(state.recentFolders, newShortcuts, currentFolder)
+            const recentFolders = state.currentPath === pathToRemove
+                ? recordRecentFolder(state.recentFolders, newShortcuts, { name: getFolderName(pathToRemove), path: pathToRemove })
                 : state.recentFolders;
             return { shortcuts: newShortcuts, recentFolders };
         });
+    },
+
+    reorderShortcut: async (fromPath, targetIndex) => {
+        const { shortcuts } = get();
+        const fromIndex = shortcuts.findIndex(item => item.path === fromPath);
+        if (fromIndex === -1) return;
+
+        const toIndex = clamp(targetIndex, 0, shortcuts.length - 1);
+        if (fromIndex === toIndex) return;
+
+        const newShortcuts = [...shortcuts];
+        const [moved] = newShortcuts.splice(fromIndex, 1);
+        newShortcuts.splice(toIndex, 0, moved);
+
+        set({ shortcuts: newShortcuts });
+        try {
+            await window.api.saveShortcuts(newShortcuts);
+        } catch (error) {
+            console.error(error);
+            if (get().shortcuts === newShortcuts) {
+                set({ shortcuts });
+            }
+        }
     },
 
     removeRecentFolder: (pathToRemove) => {
@@ -307,10 +301,9 @@ export const useStore = create<AppState>()((set, get) => ({
     },
 
     refreshCurrentFolder: async () => {
-        const { stack } = get();
-        if (stack.length === 0) return;
-        const currentFolder = stack[stack.length - 1];
-        const items = await window.api.listDir(currentFolder.path);
+        const { currentPath } = get();
+        if (!currentPath) return;
+        const items = await window.api.listDir(currentPath);
         set((state) => {
             const knownRatios = new Map(
                 state.currentItems

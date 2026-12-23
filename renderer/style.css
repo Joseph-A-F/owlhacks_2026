@@ -283,9 +283,58 @@ body::after {
 }
 
 .shortcut-row {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 4px;
+}
+
+.shortcuts.is-dragging,
+.shortcuts.is-dragging .shortcut {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.shortcuts.is-dragging .shortcut:not(.active):hover {
+  background: transparent;
+  transform: none;
+}
+
+.shortcuts.is-dragging .shortcut.active:hover {
+  background: var(--control-bg);
+  transform: none;
+}
+
+.shortcuts.is-dragging .shortcut-row:hover .remove-shortcut,
+.shortcuts.is-dragging .shortcut-row:focus-within .remove-shortcut {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.shortcut-row.dragging {
+  opacity: .5;
+}
+
+.shortcut-row.drop-before::before,
+.shortcut-row.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--blue);
+  box-shadow: 0 0 8px var(--blue);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.shortcut-row.drop-before::before {
+  top: -4.5px;
+}
+
+.shortcut-row.drop-after::after {
+  bottom: -4.5px;
 }
 
 .shortcut-row .shortcut {
@@ -384,7 +433,25 @@ body::after {
   display: flex;
   align-items: center;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .25) transparent;
+}
+
+.breadcrumbs::-webkit-scrollbar {
+  height: 4px;
+}
+
+.breadcrumbs::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, .25);
+  border-radius: 999px;
+}
+
+.breadcrumbs::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .crumb {
@@ -392,6 +459,7 @@ body::after {
   background: transparent;
   color: var(--text-white);
   cursor: pointer;
+  flex-shrink: 0;
   font: inherit;
   opacity: .65;
   padding: 6px 3px;
@@ -404,6 +472,7 @@ body::after {
 }
 
 .slash {
+  flex-shrink: 0;
   opacity: .35;
   padding: 0 6px;
 }

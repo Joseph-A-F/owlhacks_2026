@@ -116,7 +116,7 @@ function getItemsBounds(items: FileSystemItem[]): ItemBounds | null {
 
 export default function Board() {
   const currentItems = useStore(state => state.currentItems);
-  const currentFolderPath = useStore(state => state.stack[state.stack.length - 1]?.path ?? null);
+  const currentFolderPath = useStore(state => state.currentPath);
   const hasActiveFolder = currentFolderPath !== null;
   const panX = useStore(state => state.panX);
   const panY = useStore(state => state.panY);
@@ -180,6 +180,7 @@ export default function Board() {
     releaseBoardCapture(activePointerId);
   }, [detachPanListeners, releaseBoardCapture]);
 
+  // Clean up active pan listeners, pointer capture, and pan state on unmount.
   useEffect(() => {
     return () => {
       detachPanListeners();
@@ -198,6 +199,7 @@ export default function Board() {
     setIsFocusing(false);
   }, []);
 
+  // Cancel any pending focus animation timer on unmount.
   useEffect(() => stopFocusAnimation, [stopFocusAnimation]);
 
   const alignBubblesInGrid = useCallback(() => {
@@ -230,6 +232,7 @@ export default function Board() {
     saveLayout();
   }, []);
 
+  // Auto-arrange bubbles into a grid when opening a folder with no saved positions.
   useEffect(() => {
     if (!currentFolderPath) {
       lastFolderPathRef.current = null;
@@ -244,6 +247,7 @@ export default function Board() {
     }
   }, [currentFolderPath, currentItems, alignBubblesInGrid]);
 
+  // Re-align bubbles into a grid whenever a layout reset is requested.
   useEffect(() => {
     if (resetLayoutTrigger !== lastResetTriggerRef.current) {
       lastResetTriggerRef.current = resetLayoutTrigger;
@@ -251,13 +255,18 @@ export default function Board() {
     }
   }, [resetLayoutTrigger, alignBubblesInGrid]);
 
+  
+  // Handle focus requests by calculating item bounds and animating pan/zoom to fit them.
   useEffect(() => {
+    // 1. Exit early if there's no pending request, then clear it so it only runs once.
     if (!focusRequest) return;
     clearFocusRequest();
 
     const board = boardRef.current;
     if (!board) return;
+    
 
+    // 2. Match the requested paths against current items and measure their combined bounding box in the DOM.
     const targetPathSet = new Set(focusRequest.paths);
     const items = useStore.getState().currentItems.filter(item => targetPathSet.has(item.path));
     const isSingleFocus = items.length === 1;
@@ -268,10 +277,12 @@ export default function Board() {
 
     const { minX, minY, maxX, maxY } = bounds;
 
+    // 3. Read the visible viewport dimensions and bail out if the board isn't laid out yet.
     const boardWidth = board.clientWidth;
     const boardHeight = board.clientHeight;
     if (boardWidth <= 0 || boardHeight <= 0) return;
 
+    // 4. Compute available viewport space after subtracting padding (tighter for a single bubble, wider for groups).
     const boxWidth = Math.max(1, maxX - minX);
     const boxHeight = Math.max(1, maxY - minY);
     const padding = isSingleFocus
@@ -280,13 +291,17 @@ export default function Board() {
     const availWidth = Math.max(1, boardWidth - padding * 2);
     const availHeight = Math.max(1, boardHeight - padding * 2);
 
+    // 5. Calculate the zoom level that fits the bounding box inside the padded viewport.
     const targetZoom = clamp(Math.min(availWidth / boxWidth, availHeight / boxHeight), MIN_ZOOM, MAX_FOCUS_ZOOM);
+
+    // 6. Compute pan offsets that place the bounding box's center at the center of the viewport.
     const centerX = (minX + maxX) / 2;
     const centerY = (minY + maxY) / 2;
 
     const targetPanX = boardWidth / 2 - centerX * targetZoom;
     const targetPanY = boardHeight / 2 - centerY * targetZoom;
 
+    // 7. Trigger the CSS transition (via `isFocusing`), apply zoom/pan, and clear the focusing flag when done.
     if (focusTimeoutRef.current !== null) {
       window.clearTimeout(focusTimeoutRef.current);
     }
@@ -434,9 +449,9 @@ export default function Board() {
 
     if (!paths.length) return;
     try {
-      const { stack } = useStore.getState();
-      const currentFolder = stack[stack.length - 1];
-      await window.api.copyEntriesInto(currentFolder.path, paths);
+      const { currentPath } = useStore.getState();
+      if (!currentPath) return;
+      await window.api.copyEntriesInto(currentPath, paths);
 
       const rect = e.currentTarget.getBoundingClientRect();
       setRipple({ x: e.clientX - rect.left, y: e.clientY - rect.top });
