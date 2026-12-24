@@ -45,6 +45,7 @@
     "electron-vite": "^5.0.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "yauzl": "^3.4.0",
     "zustand": "^5.0.15"
   }
 }

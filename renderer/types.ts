@@ -1,3 +1,5 @@
+export type LodTier = '256' | '512' | '1024' | 'full';
+
 export interface FileSystemItem {
     name: string;
     path: string;
@@ -8,6 +10,7 @@ export interface FileSystemItem {
     height: number;
     aspectRatio?: number;
     preview?: string;
+    version?: string;
 }
 
 export interface StackEntry {

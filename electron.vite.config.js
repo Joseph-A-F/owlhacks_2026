@@ -6,8 +6,12 @@ export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
     build: {
-      lib: {
-        entry: 'main/main.js'
+      rollupOptions: {
+        input: {
+          main: resolve(__dirname, 'main/main.js'),
+          kra: resolve(__dirname, 'main/kra.js'),
+          media: resolve(__dirname, 'main/media.js')
+        }
       }
     }
   },

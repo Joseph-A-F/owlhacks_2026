@@ -125,6 +125,7 @@ export default function Board() {
   const focusRequest = useStore(state => state.focusRequest);
   const setPan = useStore(state => state.setPan);
   const setZoom = useStore(state => state.setZoom);
+  const setSettledZoom = useStore(state => state.setSettledZoom);
   const clearSelection = useStore(state => state.clearSelection);
   const clearFocusRequest = useStore(state => state.clearFocusRequest);
   const openFolder = useStore(state => state.openFolder);
@@ -202,8 +203,24 @@ export default function Board() {
   // Cancel any pending focus animation timer on unmount.
   useEffect(() => stopFocusAnimation, [stopFocusAnimation]);
 
+  // Debounce zoom updates for image LOD selection so wheel events never re-render every bubble.
+  useEffect(() => {
+    const delay = isFocusing ? FOCUS_DURATION_MS : 150;
+    const timer = window.setTimeout(() => {
+      setSettledZoom(zoom);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [zoom, isFocusing, setSettledZoom]);
+
   const alignBubblesInGrid = useCallback(() => {
-    const { currentItems: items, setCurrentItems, setPan: updatePan, setZoom: updateZoom, saveLayout } = useStore.getState();
+    const {
+      currentItems: items,
+      setCurrentItems,
+      setPan: updatePan,
+      setZoom: updateZoom,
+      setSettledZoom: updateSettledZoom,
+      saveLayout,
+    } = useStore.getState();
     if (items.length === 0) return;
 
     const gap = 48;
@@ -229,6 +246,7 @@ export default function Board() {
     setCurrentItems(aligned);
     updatePan(0, 0);
     updateZoom(1);
+    updateSettledZoom(1);
     saveLayout();
   }, []);
 

@@ -8,7 +8,35 @@ import {
     MIN_BUBBLE_SIZE,
     useStore,
 } from './store';
-import { FileSystemItem } from './types';
+import { FileSystemItem, LodTier } from './types';
+
+const TIER_ORDER: LodTier[] = ['256', '512', '1024', 'full'];
+const TIER_MAX_PX: Record<LodTier, number> = {
+    '256': 256,
+    '512': 512,
+    '1024': 1024,
+    full: Infinity,
+};
+const LOD_HYSTERESIS = 0.8; // 20% deadband before stepping down to prevent thrashing.
+const ASPECT_RATIO_EPSILON = 0.01;
+
+function pickLodTier(renderedPx: number, current: LodTier | null): LodTier {
+    let ideal: LodTier = 'full';
+    for (const tier of TIER_ORDER) {
+        if (renderedPx <= TIER_MAX_PX[tier]) {
+            ideal = tier;
+            break;
+        }
+    }
+    if (!current) return ideal;
+    const idealIdx = TIER_ORDER.indexOf(ideal);
+    let curIdx = TIER_ORDER.indexOf(current);
+    if (idealIdx >= curIdx) return ideal;
+    while (curIdx > idealIdx && renderedPx < TIER_MAX_PX[TIER_ORDER[curIdx - 1]] * LOD_HYSTERESIS) {
+        curIdx--;
+    }
+    return TIER_ORDER[curIdx];
+}
 
 interface BubbleProps {
     item: FileSystemItem;
@@ -29,8 +57,14 @@ interface InteractionState {
 }
 
 export default function Bubble({ item }: BubbleProps) {
+    const lowerPath = item.path.toLowerCase();
+    const isKra = item.type === 'image' && lowerPath.endsWith('.kra');
+    const isPassthroughImage =
+        item.type === 'image' && (lowerPath.endsWith('.svg') || lowerPath.endsWith('.gif'));
+
     // Store subscriptions & actions
     const isSelected = useStore(state => state.selectedPaths.includes(item.path)); // Root <article> className ('selected')
+    const settledZoom = useStore(state => (item.type === 'image' && !isPassthroughImage ? state.settledZoom : 1));
     const updateItemPosition = useStore(state => state.updateItemPosition); // attachWindowListeners (dragging) and finishInteraction (Escape restore)
     const updateItemSize = useStore(state => state.updateItemSize); // attachWindowListeners (resizing) and finishInteraction (Escape restore)
     const setItemAspectRatio = useStore(state => state.setItemAspectRatio); // handleImageLoad
@@ -40,8 +74,9 @@ export default function Bubble({ item }: BubbleProps) {
     const navigateInto = useStore(state => state.navigateInto); // handleDoubleClick (folders)
 
     // Local UI state
-    // Base64 data URL fetched via IPC so image bubbles render without renderer fs access.
-    const [imgSrc, setImgSrc] = useState<string>('');
+    // Currently rendered bubble-media:// URL (kept visible while a new LOD tier decodes in the background).
+    const [displayedSrc, setDisplayedSrc] = useState<string>('');
+    const [loadError, setLoadError] = useState<boolean>(false);
     // Preview snippet (or empty-file fallback) rendered inside text bubbles.
     const [textContent, setTextContent] = useState<string>('');
     // Active pointer gesture for toggling dragging/resizing styles; mutable coordinates live in interactionRef to avoid re-renders on every move.
@@ -51,14 +86,37 @@ export default function Bubble({ item }: BubbleProps) {
     const isResizing = interactionMode === 'resizing';
 
     const cardRef = useRef<HTMLDivElement>(null);
+    const currentTierRef = useRef<LodTier | null>(null);
+    const displayedSrcRef = useRef<string>('');
     const aspectRatioRef = useRef<number | null>(item.aspectRatio ?? null);
     const itemPathRef = useRef(item.path);
+    const pathChanged = itemPathRef.current !== item.path;
+    if (pathChanged) {
+        currentTierRef.current = null;
+        displayedSrcRef.current = '';
+    }
     itemPathRef.current = item.path;
     const itemTypeRef = useRef(item.type);
     itemTypeRef.current = item.type;
     if (item.aspectRatio !== undefined) {
         aspectRatioRef.current = item.aspectRatio;
     }
+
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const renderedPx =
+        Math.max(item.width || DEFAULT_BUBBLE_SIZE, item.height || DEFAULT_BUBBLE_SIZE) *
+        settledZoom *
+        dpr;
+    const targetTier: LodTier | null =
+        item.type !== 'image'
+            ? null
+            : isPassthroughImage
+                ? 'full'
+                : pickLodTier(renderedPx, currentTierRef.current);
+    const targetSrc =
+        item.type === 'image' && targetTier
+            ? window.api.getMediaUrl(item.path, targetTier, item.version)
+            : '';
 
     const interactionRef = useRef<InteractionState>({
         mode: 'idle',
@@ -74,20 +132,55 @@ export default function Bubble({ item }: BubbleProps) {
     const removeWindowListenersRef = useRef<(() => void) | null>(null);
 
     useEffect(() => {
-        let mounted = true;
-        if (item.type === 'image') {
-            window.api.readImage(item.path).then((src: string) => {
-                if (mounted) setImgSrc(src);
-            });
-        } else if (item.type === 'text') {
-            if (item.preview) {
-                setTextContent(item.preview);
-            } else {
-                setTextContent("(empty text file)");
-            }
+        if (item.type === 'text') {
+            setTextContent(item.preview || '(empty text file)');
+            return;
         }
-        return () => { mounted = false; };
-    }, [item.path, item.type, item.preview]);
+        if (item.type !== 'image' || !targetSrc || !targetTier) {
+            displayedSrcRef.current = '';
+            setDisplayedSrc('');
+            setLoadError(false);
+            return;
+        }
+
+        currentTierRef.current = targetTier;
+
+        // First load paints directly so the browser handles it immediately (and triggers onError on broken files).
+        if (!displayedSrcRef.current) {
+            displayedSrcRef.current = targetSrc;
+            setDisplayedSrc(targetSrc);
+            setLoadError(false);
+            return;
+        }
+
+        if (targetSrc === displayedSrcRef.current) return;
+
+        let cancelled = false;
+        const probe = new Image();
+        probe.src = targetSrc;
+
+        const commit = () => {
+            if (cancelled) return;
+            displayedSrcRef.current = targetSrc;
+            setDisplayedSrc(targetSrc);
+            setLoadError(false);
+        };
+
+        if (typeof probe.decode === 'function') {
+            probe.decode().then(commit).catch(() => {
+                if (cancelled) return;
+                if (probe.complete && probe.naturalWidth > 0) {
+                    commit();
+                }
+            });
+        } else {
+            probe.onload = commit;
+        }
+
+        return () => {
+            cancelled = true;
+        };
+    }, [item.type, item.preview, targetSrc, targetTier]);
 
     const releaseCapture = useCallback((pointerId: number | null) => {
         const card = cardRef.current;
@@ -278,9 +371,18 @@ export default function Bubble({ item }: BubbleProps) {
         const { naturalWidth, naturalHeight } = e.currentTarget;
         if (naturalWidth <= 0 || naturalHeight <= 0) return;
 
+        setLoadError(false);
         const ratio = naturalWidth / naturalHeight;
+        const previousRatio = aspectRatioRef.current;
+        if (previousRatio !== null && Math.abs(ratio - previousRatio) <= ASPECT_RATIO_EPSILON) {
+            return;
+        }
         aspectRatioRef.current = ratio;
         setItemAspectRatio(item.path, ratio);
+    };
+
+    const handleImageError = () => {
+        setLoadError(true);
     };
 
     const handlePointerDownCard = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -345,7 +447,7 @@ export default function Bubble({ item }: BubbleProps) {
 
     return (
         <article
-            className={`bubble ${item.type} ${isDragging ? 'dragging' : ''} ${isSelected ? 'selected' : ''}`}
+            className={`bubble ${item.type} ${isKra ? 'kra' : ''} ${isDragging ? 'dragging' : ''} ${isSelected ? 'selected' : ''}`}
             data-bubble-path={item.path}
             title="Click to select • Shift/Cmd+click to multi-select • middle-click to focus • double-click to open"
             style={{ left: item.x || 0, top: item.y || 0 }}
@@ -362,11 +464,20 @@ export default function Bubble({ item }: BubbleProps) {
                 onLostPointerCapture={handleLostPointerCapture}
             >
                 <div className="card-content">
-                    {item.type === 'image' && imgSrc && <img src={imgSrc} alt={item.name} onLoad={handleImageLoad} />}
+                    {item.type === 'image' && !loadError && displayedSrc && (
+                        <img
+                            src={displayedSrc}
+                            alt={item.name}
+                            onLoad={handleImageLoad}
+                            onError={handleImageError}
+                        />
+                    )}
+                    {item.type === 'image' && loadError && <div className="other-icon">{isKra ? '🎨' : '🖼️'}</div>}
                     {item.type === 'text' && <div className="text-preview">{textContent}</div>}
                     {item.type === 'folder' && <div className="folder-icon">📁</div>}
                     {item.type !== 'image' && item.type !== 'text' && item.type !== 'folder' && <div className="other-icon">📦</div>}
                 </div>
+                {isKra && <span className="kra-badge">KRA</span>}
                 <div
                     className="resize"
                     title="Resize"

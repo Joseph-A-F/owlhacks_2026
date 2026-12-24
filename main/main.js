@@ -5,13 +5,27 @@
 // touches fs directly; it asks this file to do safe, specific operations via
 // IPC. Keeping that boundary makes the project easier to understand and safer.
 
-const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeImage } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const { extractKraImage } = require("./kra");
+const { createMediaService } = require("./media");
 
-const IMAGE_EXT = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"];
+const IMAGE_EXT = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".kra"];
 const TEXT_EXT = [".txt", ".md", ".js", ".json", ".css", ".html", ".ts", ".log", ".csv"];
 const STATE_FILE = ".bubble-state.json";
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "bubble-media",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
 const TEMPLATE_ASSETS_DIR = [
   path.join(__dirname, "../../template-assets"),
   path.join(__dirname, "../template-assets"),
@@ -87,6 +101,13 @@ function listFolder(folderPath) {
           item.preview = fs.readFileSync(fullPath, "utf8").slice(0, 180);
         } catch {
           item.preview = "";
+        }
+      } else if (type === "image") {
+        try {
+          const stat = fs.statSync(fullPath);
+          item.version = `${Math.floor(stat.mtimeMs)}-${stat.size}`;
+        } catch {
+          item.version = "";
         }
       }
       return item;
@@ -187,13 +208,6 @@ ipcMain.handle("fs:readText", async (_event, filePath) => {
   return fs.readFileSync(filePath, "utf8");
 });
 
-ipcMain.handle("fs:readImage", async (_event, filePath) => {
-  const buffer = fs.readFileSync(filePath);
-  const ext = path.extname(filePath).slice(1).toLowerCase();
-  const mime = ext === "svg" ? "svg+xml" : ext === "jpg" || ext === "jpeg" ? "jpeg" : ext;
-  return `data:image/${mime};base64,${buffer.toString("base64")}`;
-});
-
 ipcMain.handle("fs:createTemplate", async (_event, rootPath) => {
   const textLayout = {
     Documents: [
@@ -276,6 +290,52 @@ ipcMain.handle("shell:openPath", async (_event, filePath) => shell.openPath(file
 // App Lifecycle
 // -----------------------------------------------------------------------------
 app.whenReady().then(() => {
+  const mediaService = createMediaService({
+    cacheDir: path.join(app.getPath("userData"), "thumb-cache"),
+    nativeImage,
+    extractKraImage,
+    imageExtensions: IMAGE_EXT,
+  });
+
+  protocol.handle("bubble-media", async (request) => {
+    let url;
+    try {
+      url = new URL(request.url);
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
+
+    const filePath = url.searchParams.get("path");
+    const lod = url.searchParams.get("lod") || "512";
+
+    if (!filePath || !mediaService.isAllowedImagePath(filePath)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (!mediaService.isAllowedLod(lod)) {
+      return new Response("Bad Request", { status: 400 });
+    }
+
+    try {
+      const { buffer, mime } = await mediaService.getImageResponse(filePath, lod);
+      return new Response(buffer, {
+        status: 200,
+        headers: {
+          "Content-Type": mime,
+          "Cache-Control": "public, max-age=31536000, immutable",
+        },
+      });
+    } catch (error) {
+      const status = Number.isInteger(error?.status) ? error.status : error?.code === "ENOENT" ? 404 : 500;
+      console.error("bubble-media error:", filePath, error);
+      return new Response(status === 404 ? "Not Found" : status === 403 ? "Forbidden" : "Media Error", { status });
+    }
+  });
+
+  // Non-blocking cache pruning so startup stays instant.
+  mediaService.pruneCache().catch((err) => {
+    console.warn("thumb-cache prune failed:", err);
+  });
+
   createWindow();
 
   app.on("activate", () => {

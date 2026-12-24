@@ -82,6 +82,8 @@ interface AppState {
     panY: number;
     /** Zoom scale multiplier for the board canvas (1 = 100%, clamped between 0.1 and 5 in Board). */
     zoom: number;
+    /** Debounced zoom multiplier used by image bubbles for LOD tier selection. */
+    settledZoom: number;
     /** Incremented to request that Board re-align all bubbles into a grid. */
     resetLayoutTrigger: number;
     /** Paths of currently selected bubbles inside the active folder. */
@@ -93,6 +95,8 @@ interface AppState {
     setPan: (x: number, y: number) => void;
     /** Updates the canvas zoom scale multiplier. */
     setZoom: (z: number) => void;
+    /** Updates the debounced zoom multiplier used for image LOD selection. */
+    setSettledZoom: (z: number) => void;
     /** Replaces the active folder's in-memory bubble items. */
     setCurrentItems: (items: FileSystemItem[]) => void;
     /** Signals Board to align all bubbles in the active folder into a grid. */
@@ -143,12 +147,14 @@ export const useStore = create<AppState>()((set, get) => ({
     panX: 0,
     panY: 0,
     zoom: 1,
+    settledZoom: 1,
     resetLayoutTrigger: 0,
     selectedPaths: [],
     focusRequest: null,
 
     setPan: (x, y) => set({ panX: x, panY: y }),
     setZoom: (z) => set({ zoom: z }),
+    setSettledZoom: (z) => set((state) => (state.settledZoom === z ? state : { settledZoom: z })),
     setCurrentItems: (items) => set({ currentItems: items }),
     triggerResetLayout: () => set((state) => ({ resetLayoutTrigger: state.resetLayoutTrigger + 1 })),
     setSelectedPaths: (paths) => set({ selectedPaths: Array.from(new Set(paths)) }),
@@ -186,6 +192,7 @@ export const useStore = create<AppState>()((set, get) => ({
             panX: 0,
             panY: 0,
             zoom: 1,
+            settledZoom: 1,
         }));
     },
 

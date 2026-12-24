@@ -39,6 +39,10 @@
   --blue: #5ab8ff;
   --blue-d: #3a94e8;
   --blue-bg: rgba(90, 184, 255, .24);
+  --indigo: #8b9dff;
+  --indigo-d: #6366f1;
+  --indigo-bg: rgba(99, 102, 241, .24);
+  --indigo-badge-bg: rgba(79, 70, 229, .86);
   --blue-drag-bg: rgba(90, 184, 255, .12);
   --blue-drag-ring: rgba(90, 184, 255, .4);
   --blue-ripple-start: rgba(90, 184, 255, .6);
@@ -554,6 +558,28 @@ body::after {
   box-sizing: content-box;
   min-width: 0;
   min-height: 0;
+}
+
+.bubble.image.kra .card {
+  border-color: var(--indigo-d);
+  background: var(--indigo-bg);
+}
+
+.kra-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  line-height: 1.2;
+  color: var(--text-white);
+  background: var(--indigo-badge-bg);
+  box-shadow: 0 2px 6px var(--shadow-card);
+  pointer-events: none;
+  z-index: 3;
 }
 
 .bubble.text .card {

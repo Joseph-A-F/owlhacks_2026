@@ -6,7 +6,11 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("api", {
   listDir: (folderPath) => ipcRenderer.invoke("fs:list", { folderPath }),
   readText: (filePath) => ipcRenderer.invoke("fs:readText", filePath),
-  readImage: (filePath) => ipcRenderer.invoke("fs:readImage", filePath),
+  getMediaUrl: (filePath, lod = "512", version = "") => {
+    const params = new URLSearchParams({ path: filePath, lod });
+    if (version) params.set("v", version);
+    return `bubble-media://asset?${params.toString()}`;
+  },
   createTemplate: (rootPath) => ipcRenderer.invoke("fs:createTemplate", rootPath),
   chooseFiles: () => ipcRenderer.invoke("dialog:chooseFiles"),
   copyEntriesInto: (destFolder, sourcePaths) => ipcRenderer.invoke("fs:copyEntriesInto", { destFolder, sourcePaths }),
