@@ -8,10 +8,10 @@ export default defineConfig({
     build: {
       rollupOptions: {
         input: {
-          main: resolve(__dirname, 'main/main.js'),
-          appIcon: resolve(__dirname, 'main/appIcon.js'),
-          kra: resolve(__dirname, 'main/kra.js'),
-          media: resolve(__dirname, 'main/media.js')
+          main: resolve(__dirname, 'main/main.ts'),
+          appIcon: resolve(__dirname, 'main/appIcon.ts'),
+          kra: resolve(__dirname, 'main/kra.ts'),
+          media: resolve(__dirname, 'main/media.ts')
         }
       }
     }

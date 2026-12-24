@@ -1,17 +1,29 @@
 // =============================================================================
-// main/kra.js — Lazy image extractor for Krita (.kra) ZIP archives
+// main/kra.ts — Lazy image extractor for Krita (.kra) ZIP archives
 // =============================================================================
 // Reads only the archive's Central Directory via yauzl and streams a single
 // root image entry (mergedimage.png or preview.png), avoiding loading huge
 // layer payloads into memory.
 
-const yauzl = require("yauzl");
+import * as yauzl from "yauzl";
 
-const MAX_ENTRY_BYTES = 200 * 1024 * 1024; // 200 MB safety ceiling against malformed entries.
-const MERGED_ENTRY = "mergedimage.png";
-const PREVIEW_ENTRY = "preview.png";
+export type KraEntryName = "mergedimage.png" | "preview.png";
 
-function normalizeRootEntry(fileName) {
+export interface ExtractKraOptions {
+  preferPreview?: boolean;
+}
+
+export interface KraImageResult {
+  buffer: Buffer;
+  mime: "image/png";
+  entryName: KraEntryName;
+}
+
+export const MAX_ENTRY_BYTES = 200 * 1024 * 1024; // 200 MB safety ceiling against malformed entries.
+const MERGED_ENTRY: KraEntryName = "mergedimage.png";
+const PREVIEW_ENTRY: KraEntryName = "preview.png";
+
+function normalizeRootEntry(fileName: string): KraEntryName | null {
   if (!fileName || fileName.includes("/") || fileName.includes("\\")) {
     return null;
   }
@@ -22,7 +34,7 @@ function normalizeRootEntry(fileName) {
   return null;
 }
 
-function readEntryBuffer(zipfile, entry) {
+function readEntryBuffer(zipfile: yauzl.ZipFile, entry: yauzl.Entry): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     if (entry.uncompressedSize > MAX_ENTRY_BYTES) {
       reject(new Error(`Krita entry "${entry.fileName}" exceeds size limit (${entry.uncompressedSize} bytes)`));
@@ -30,16 +42,16 @@ function readEntryBuffer(zipfile, entry) {
     }
 
     zipfile.openReadStream(entry, (err, stream) => {
-      if (err) {
-        reject(err);
+      if (err || !stream) {
+        reject(err ?? new Error(`Failed to open stream for Krita entry "${entry.fileName}"`));
         return;
       }
 
-      const chunks = [];
+      const chunks: Buffer[] = [];
       let totalBytes = 0;
       let failed = false;
 
-      stream.on("data", (chunk) => {
+      stream.on("data", (chunk: Buffer) => {
         if (failed) return;
         totalBytes += chunk.length;
         if (totalBytes > MAX_ENTRY_BYTES) {
@@ -50,7 +62,7 @@ function readEntryBuffer(zipfile, entry) {
         chunks.push(chunk);
       });
 
-      stream.on("error", (streamErr) => {
+      stream.on("error", (streamErr: Error) => {
         if (failed) {
           reject(streamErr);
           return;
@@ -70,27 +82,26 @@ function readEntryBuffer(zipfile, entry) {
 
 /**
  * Extract mergedimage.png or preview.png from a Krita (.kra) ZIP archive.
- *
- * @param {string} kraPath Absolute path to the .kra file.
- * @param {{ preferPreview?: boolean }} [options]
- * @returns {Promise<{ buffer: Buffer, mime: string, entryName: "mergedimage.png" | "preview.png" }>}
  */
-function extractKraImage(kraPath, { preferPreview = false } = {}) {
-  const preferred = preferPreview ? PREVIEW_ENTRY : MERGED_ENTRY;
-  const fallback = preferPreview ? MERGED_ENTRY : PREVIEW_ENTRY;
+export function extractKraImage(
+  kraPath: string,
+  { preferPreview = false }: ExtractKraOptions = {},
+): Promise<KraImageResult> {
+  const preferred: KraEntryName = preferPreview ? PREVIEW_ENTRY : MERGED_ENTRY;
+  const fallback: KraEntryName = preferPreview ? MERGED_ENTRY : PREVIEW_ENTRY;
 
   return new Promise((resolve, reject) => {
     yauzl.open(kraPath, { lazyEntries: true, autoClose: false, validateEntrySizes: true }, (openErr, zipfile) => {
-      if (openErr) {
-        reject(openErr);
+      if (openErr || !zipfile) {
+        reject(openErr ?? new Error(`Failed to open Krita archive "${kraPath}"`));
         return;
       }
 
       let settled = false;
       let reading = false;
-      let fallbackEntry = null;
+      let fallbackEntry: yauzl.Entry | null = null;
 
-      const closeZip = () => {
+      const closeZip = (): void => {
         try {
           zipfile.close();
         } catch {
@@ -98,32 +109,32 @@ function extractKraImage(kraPath, { preferPreview = false } = {}) {
         }
       };
 
-      const finishResolve = (value) => {
+      const finishResolve = (value: KraImageResult): void => {
         if (settled) return;
         settled = true;
         closeZip();
         resolve(value);
       };
 
-      const finishReject = (err) => {
+      const finishReject = (err: unknown): void => {
         if (settled) return;
         settled = true;
         closeZip();
         reject(err);
       };
 
-      const readAndFinish = (entry, entryName) => {
+      const readAndFinish = (entry: yauzl.Entry, entryName: KraEntryName): void => {
         reading = true;
         readEntryBuffer(zipfile, entry)
           .then((buffer) => finishResolve({ buffer, mime: "image/png", entryName }))
           .catch(finishReject);
       };
 
-      zipfile.on("error", (err) => {
+      zipfile.on("error", (err: Error) => {
         if (!settled) finishReject(err);
       });
 
-      zipfile.on("entry", (entry) => {
+      zipfile.on("entry", (entry: yauzl.Entry) => {
         if (settled || reading) return;
         const normalized = normalizeRootEntry(entry.fileName);
 
@@ -151,8 +162,3 @@ function extractKraImage(kraPath, { preferPreview = false } = {}) {
     });
   });
 }
-
-module.exports = {
-  extractKraImage,
-  MAX_ENTRY_BYTES,
-};

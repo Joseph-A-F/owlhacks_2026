@@ -1,38 +1,73 @@
 // =============================================================================
-// main/appIcon.js — Icon extractor for macOS .app bundles
+// main/appIcon.ts — Icon extractor for macOS .app bundles
 // =============================================================================
 // Resolves the icon declared in Contents/Info.plist (CFBundleIconFile) or a
 // fallback .icns inside Contents/Resources, extracts an embedded PNG chunk in
 // pure JS for fast zero-subprocess loads, and falls back to /usr/bin/sips on
 // macOS when an .icns contains only non-PNG payloads (e.g. JPEG2000).
 
-const { execFile } = require("child_process");
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
+import { execFile } from "child_process";
+import fs, { Dirent } from "fs";
+import os from "os";
+import path from "path";
 
-const MAX_ICON_BYTES = 50 * 1024 * 1024; // 50 MB safety ceiling.
+export interface StatusError extends Error {
+  status: number;
+}
+
+export interface ResolvedAppIcon {
+  iconPath: string;
+  ext: string;
+}
+
+export interface ExtractAppIconOptions {
+  targetSize?: number;
+}
+
+export interface AppIconResult {
+  buffer: Buffer;
+  mime: string;
+  iconPath: string;
+}
+
+interface IcnsCandidate {
+  fullPath: string;
+  size: number;
+  priority: number;
+}
+
+interface PngDimensions {
+  width: number;
+  height: number;
+}
+
+interface IcnsPngEntry {
+  buffer: Buffer;
+  maxSide: number;
+}
+
+export const MAX_ICON_BYTES = 50 * 1024 * 1024; // 50 MB safety ceiling.
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ICNS_MAGIC = "icns";
 const PREFERRED_ICNS_NAMES = ["appicon.icns", "icon.icns", "electron.icns"];
-const DIRECT_IMAGE_MIME = {
+const DIRECT_IMAGE_MIME: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
 };
 
-function isAppBundlePath(filePath) {
+export function isAppBundlePath(filePath: unknown): filePath is string {
   return typeof filePath === "string" && filePath.length > 0 && path.extname(filePath).toLowerCase() === ".app";
 }
 
-function makeNotFoundError(message) {
-  const err = new Error(message);
+function makeNotFoundError(message: string): StatusError {
+  const err = new Error(message) as StatusError;
   err.status = 404;
   return err;
 }
 
-function decodeXmlEntities(value) {
+function decodeXmlEntities(value: string): string {
   return value
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
@@ -41,14 +76,14 @@ function decodeXmlEntities(value) {
     .replace(/&apos;/g, "'");
 }
 
-function parseIconFileFromXmlPlist(plistText) {
+function parseIconFileFromXmlPlist(plistText: string): string | null {
   const match = plistText.match(/<key>\s*CFBundleIconFile\s*<\/key>\s*<string>([^<]*)<\/string>/);
   if (!match) return null;
   const decoded = decodeXmlEntities(match[1]).trim();
   return decoded || null;
 }
 
-function execFileText(command, args) {
+function execFileText(command: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(command, args, { encoding: "utf8", maxBuffer: 1024 * 1024 }, (err, stdout) => {
       if (err) {
@@ -60,7 +95,7 @@ function execFileText(command, args) {
   });
 }
 
-async function readBundleIconFileName(plistPath) {
+async function readBundleIconFileName(plistPath: string): Promise<string | null> {
   if (process.platform === "darwin") {
     try {
       const output = await execFileText("/usr/bin/plutil", [
@@ -74,9 +109,9 @@ async function readBundleIconFileName(plistPath) {
       const name = output.trim();
       if (name) return name;
       return null;
-    } catch (err) {
+    } catch (err: unknown) {
       // Fall through to XML parsing only if plutil is missing; otherwise the key is absent or plist is unreadable.
-      if (err?.code !== "ENOENT") {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
         return null;
       }
     }
@@ -93,7 +128,7 @@ async function readBundleIconFileName(plistPath) {
   }
 }
 
-async function resolveSafeResourceFile(resourcesDir, relativeName) {
+async function resolveSafeResourceFile(resourcesDir: string, relativeName: string): Promise<string | null> {
   if (!relativeName || typeof relativeName !== "string") return null;
   const baseDir = path.resolve(resourcesDir);
   const candidate = path.resolve(baseDir, relativeName);
@@ -108,7 +143,7 @@ async function resolveSafeResourceFile(resourcesDir, relativeName) {
   }
 }
 
-async function resolveAppIconPath(appPath) {
+export async function resolveAppIconPath(appPath: string): Promise<ResolvedAppIcon | null> {
   const contentsDir = path.join(appPath, "Contents");
   const plistPath = path.join(contentsDir, "Info.plist");
   const resourcesDir = path.join(contentsDir, "Resources");
@@ -128,14 +163,14 @@ async function resolveAppIconPath(appPath) {
   }
 
   // Fallback: scan Contents/Resources for .icns files.
-  let entries;
+  let entries: Dirent[];
   try {
     entries = await fs.promises.readdir(resourcesDir, { withFileTypes: true });
   } catch {
     return null;
   }
 
-  const icnsCandidates = [];
+  const icnsCandidates: IcnsCandidate[] = [];
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const lower = entry.name.toLowerCase();
@@ -160,7 +195,7 @@ async function resolveAppIconPath(appPath) {
   return { iconPath: icnsCandidates[0].fullPath, ext: ".icns" };
 }
 
-function readPngDimensions(buffer) {
+function readPngDimensions(buffer: Buffer): PngDimensions | null {
   // Minimum PNG header: 8-byte signature + 4-byte length + "IHDR" + width(4) + height(4) = 24 bytes.
   if (buffer.length < 24) return null;
   if (!buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
@@ -171,12 +206,12 @@ function readPngDimensions(buffer) {
   return { width, height };
 }
 
-function extractPngFromIcnsBuffer(buffer, targetSize = 1024) {
+export function extractPngFromIcnsBuffer(buffer: Buffer, targetSize = 1024): Buffer | null {
   if (buffer.length < 8 || buffer.subarray(0, 4).toString("ascii") !== ICNS_MAGIC) {
     return null;
   }
 
-  const entries = [];
+  const entries: IcnsPngEntry[] = [];
   let offset = 8;
   while (offset + 8 <= buffer.length) {
     const chunkLength = buffer.readUInt32BE(offset + 4);
@@ -207,7 +242,7 @@ function extractPngFromIcnsBuffer(buffer, targetSize = 1024) {
   return Buffer.from(entries[0].buffer);
 }
 
-async function convertIcnsWithSips(icnsPath) {
+async function convertIcnsWithSips(icnsPath: string): Promise<Buffer | null> {
   if (process.platform !== "darwin") {
     return null;
   }
@@ -227,12 +262,11 @@ async function convertIcnsWithSips(icnsPath) {
 
 /**
  * Extract an icon image stored inside a macOS .app bundle.
- *
- * @param {string} appPath Absolute path to the .app bundle directory.
- * @param {{ targetSize?: number }} [options]
- * @returns {Promise<{ buffer: Buffer, mime: string, iconPath: string }>}
  */
-async function extractAppIcon(appPath, { targetSize = 1024 } = {}) {
+export async function extractAppIcon(
+  appPath: string,
+  { targetSize = 1024 }: ExtractAppIconOptions = {},
+): Promise<AppIconResult> {
   const resolved = await resolveAppIconPath(appPath);
   if (!resolved) {
     throw makeNotFoundError(`No icon file found in app bundle "${appPath}"`);
@@ -247,9 +281,10 @@ async function extractAppIcon(appPath, { targetSize = 1024 } = {}) {
     throw new Error(`App icon "${iconPath}" exceeds size limit (${stat.size} bytes)`);
   }
 
-  if (DIRECT_IMAGE_MIME[ext]) {
+  const directMime = DIRECT_IMAGE_MIME[ext];
+  if (directMime) {
     const buffer = await fs.promises.readFile(iconPath);
-    return { buffer, mime: DIRECT_IMAGE_MIME[ext], iconPath };
+    return { buffer, mime: directMime, iconPath };
   }
 
   if (ext !== ".icns") {
@@ -269,11 +304,3 @@ async function extractAppIcon(appPath, { targetSize = 1024 } = {}) {
 
   throw makeNotFoundError(`Unable to extract PNG icon from "${iconPath}"`);
 }
-
-module.exports = {
-  isAppBundlePath,
-  resolveAppIconPath,
-  extractPngFromIcnsBuffer,
-  extractAppIcon,
-  MAX_ICON_BYTES,
-};

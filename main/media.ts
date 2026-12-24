@@ -1,26 +1,97 @@
 // =============================================================================
-// main/media.js — Persistent thumbnail cache & LOD pipeline
+// main/media.ts — Persistent thumbnail cache & LOD pipeline
 // =============================================================================
 // Extracts Krita (.kra) previews/merged images lazily, resizes image LOD tiers
 // with Electron's nativeImage, deduplicates concurrent requests, and persists
 // generated assets to userData/thumb-cache with atomic writes.
 
-const crypto = require("crypto");
-const fs = require("fs");
-const path = require("path");
+import crypto from "crypto";
+import fs, { Dirent, Stats } from "fs";
+import path from "path";
+import type { NativeImage } from "electron";
+import type { ExtractKraOptions, KraEntryName, KraImageResult } from "./kra";
+import type { AppIconResult, ExtractAppIconOptions, StatusError } from "./appIcon";
 
-const ALLOWED_LODS = new Set(["256", "512", "1024", "full"]);
-const TIER_MAX_PX = {
+export type LodTier = "256" | "512" | "1024" | "full";
+export type ResizableLod = Exclude<LodTier, "full">;
+
+export interface MediaResponse {
+  buffer: Buffer;
+  mime: string;
+}
+
+export interface NativeImageFactory {
+  createFromBuffer(buffer: Buffer): NativeImage;
+}
+
+export interface MediaServiceOptions {
+  cacheDir: string;
+  nativeImage: NativeImageFactory;
+  extractKraImage: (kraPath: string, options?: ExtractKraOptions) => Promise<KraImageResult>;
+  extractAppIcon?: ((appPath: string, options?: ExtractAppIconOptions) => Promise<AppIconResult>) | null;
+  isAppBundlePath?: (filePath: string) => boolean;
+  imageExtensions: readonly string[];
+  maxCacheBytes?: number;
+}
+
+export interface PruneCacheOptions {
+  maxBytes?: number;
+}
+
+export interface PruneCacheResult {
+  deleted: number;
+  remainingBytes: number;
+}
+
+export interface MediaService {
+  getImageResponse(filePath: string, requestedLod?: string): Promise<MediaResponse>;
+  pruneCache(options?: PruneCacheOptions): Promise<PruneCacheResult>;
+  isAllowedImagePath(filePath: unknown): filePath is string;
+  isAllowedAppPath(filePath: unknown): filePath is string;
+  isAllowedMediaPath(filePath: unknown): filePath is string;
+  isAllowedLod(lod: unknown): lod is LodTier;
+  computeCacheKey(filePath: string, stat: Stats, lod: LodTier, sourceTag: string): string;
+  readDiskCache(cacheKey: string): Promise<MediaResponse | null>;
+  cacheDir: string;
+}
+
+interface GenerateImageParams {
+  filePath: string;
+  ext: string;
+  lod: LodTier;
+  cacheKey: string;
+  preferPreview: boolean;
+}
+
+interface GenerateAppIconParams {
+  appPath: string;
+  lod: LodTier;
+  cacheKey: string;
+}
+
+interface CacheCandidate {
+  ext: ".png" | ".jpg";
+  mime: "image/png" | "image/jpeg";
+}
+
+interface PruneFileEntry {
+  fullPath: string;
+  size: number;
+  mtimeMs: number;
+}
+
+export const ALLOWED_LODS: ReadonlySet<string> = new Set<LodTier>(["256", "512", "1024", "full"]);
+export const TIER_MAX_PX: Record<ResizableLod, number> = {
   "256": 256,
   "512": 512,
   "1024": 1024,
 };
-const PASSTHROUGH_EXT = new Set([".svg", ".gif"]);
-const DEFAULT_MAX_CACHE_BYTES = 250 * 1024 * 1024; // 250 MB
+export const PASSTHROUGH_EXT: ReadonlySet<string> = new Set([".svg", ".gif"]);
+export const DEFAULT_MAX_CACHE_BYTES = 250 * 1024 * 1024; // 250 MB
 const STALE_TMP_MS = 60 * 60 * 1000; // 1 hour
 const MAX_CONCURRENT_JOBS = 2;
 
-const MIME_BY_EXT = {
+const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
   ".kra": "image/png",
   ".jpg": "image/jpeg",
@@ -31,20 +102,30 @@ const MIME_BY_EXT = {
   ".svg": "image/svg+xml",
 };
 
-const CACHE_CANDIDATES = [
+const CACHE_CANDIDATES: readonly CacheCandidate[] = [
   { ext: ".png", mime: "image/png" },
   { ext: ".jpg", mime: "image/jpeg" },
 ];
 
-function getMimeForExt(ext) {
+export function getMimeForExt(ext: string): string {
   return MIME_BY_EXT[ext] || "application/octet-stream";
 }
 
-function yieldToEventLoop() {
+function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-function createMediaService({
+function createStatusError(message: string, status: number): StatusError {
+  const err = new Error(message) as StatusError;
+  err.status = status;
+  return err;
+}
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export function createMediaService({
   cacheDir,
   nativeImage,
   extractKraImage,
@@ -52,39 +133,39 @@ function createMediaService({
   isAppBundlePath = () => false,
   imageExtensions,
   maxCacheBytes = DEFAULT_MAX_CACHE_BYTES,
-}) {
+}: MediaServiceOptions): MediaService {
   const allowedExts = new Set(imageExtensions.map((ext) => ext.toLowerCase()));
-  const inFlight = new Map();
-  const jobQueue = [];
+  const inFlight = new Map<string, Promise<MediaResponse>>();
+  const jobQueue: Array<() => void> = [];
   let activeJobs = 0;
 
-  function isAllowedImagePath(filePath) {
+  function isAllowedImagePath(filePath: unknown): filePath is string {
     if (typeof filePath !== "string" || !filePath) return false;
     return allowedExts.has(path.extname(filePath).toLowerCase());
   }
 
-  function isAllowedAppPath(filePath) {
-    return Boolean(extractAppIcon) && isAppBundlePath(filePath);
+  function isAllowedAppPath(filePath: unknown): filePath is string {
+    return Boolean(extractAppIcon) && typeof filePath === "string" && isAppBundlePath(filePath);
   }
 
-  function isAllowedMediaPath(filePath) {
+  function isAllowedMediaPath(filePath: unknown): filePath is string {
     return isAllowedImagePath(filePath) || isAllowedAppPath(filePath);
   }
 
-  function isAllowedLod(lod) {
+  function isAllowedLod(lod: unknown): lod is LodTier {
     return typeof lod === "string" && ALLOWED_LODS.has(lod);
   }
 
-  function computeCacheKey(filePath, stat, lod, sourceTag) {
+  function computeCacheKey(filePath: string, stat: Stats, lod: LodTier, sourceTag: string): string {
     return crypto
       .createHash("sha256")
       .update(`${filePath}|${stat.mtimeMs}|${stat.size}|${lod}|${sourceTag}`)
       .digest("hex");
   }
 
-  function runWithConcurrency(task) {
+  function runWithConcurrency<T>(task: () => Promise<T>): Promise<T> {
     return new Promise((resolve, reject) => {
-      const start = () => {
+      const start = (): void => {
         activeJobs++;
         Promise.resolve()
           .then(task)
@@ -104,7 +185,7 @@ function createMediaService({
     });
   }
 
-  async function readDiskCache(cacheKey) {
+  async function readDiskCache(cacheKey: string): Promise<MediaResponse | null> {
     for (const candidate of CACHE_CANDIDATES) {
       const candidatePath = path.join(cacheDir, `${cacheKey}${candidate.ext}`);
       try {
@@ -120,7 +201,7 @@ function createMediaService({
     return null;
   }
 
-  async function writeDiskCache(cacheKey, buffer, cacheExt) {
+  async function writeDiskCache(cacheKey: string, buffer: Buffer, cacheExt: ".png" | ".jpg"): Promise<void> {
     await fs.promises.mkdir(cacheDir, { recursive: true });
     const targetPath = path.join(cacheDir, `${cacheKey}${cacheExt}`);
     const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
@@ -133,11 +214,17 @@ function createMediaService({
     }
   }
 
-  async function generateAndCache({ filePath, ext, lod, cacheKey, preferPreview }) {
+  async function generateAndCache({
+    filePath,
+    ext,
+    lod,
+    cacheKey,
+    preferPreview,
+  }: GenerateImageParams): Promise<MediaResponse> {
     const isKra = ext === ".kra";
-    let sourceBuffer;
-    let sourceMime;
-    let entryName = null;
+    let sourceBuffer: Buffer;
+    let sourceMime: string;
+    let entryName: KraEntryName | null = null;
 
     if (isKra) {
       const extracted = await extractKraImage(filePath, { preferPreview });
@@ -152,8 +239,8 @@ function createMediaService({
     // Krita full tier: persist the extracted mergedimage.png so we don't re-parse the ZIP.
     if (lod === "full") {
       if (isKra) {
-        await writeDiskCache(cacheKey, sourceBuffer, ".png").catch((err) => {
-          console.warn("thumb-cache write failed:", err.message);
+        await writeDiskCache(cacheKey, sourceBuffer, ".png").catch((err: unknown) => {
+          console.warn("thumb-cache write failed:", getErrorMessage(err));
         });
       }
       return { buffer: sourceBuffer, mime: sourceMime };
@@ -198,7 +285,7 @@ function createMediaService({
     const maxSide = Math.max(width, height);
     if (maxSide <= tierPx) {
       // Do not upscale. Cache .kra extractions and pass through standard images as-is.
-      const cacheExt = isJpegSource ? ".jpg" : ".png";
+      const cacheExt: ".jpg" | ".png" = isJpegSource ? ".jpg" : ".png";
       if (isKra || sourceMime === "image/png" || isJpegSource) {
         await writeDiskCache(cacheKey, sourceBuffer, cacheExt).catch(() => {});
       }
@@ -215,27 +302,35 @@ function createMediaService({
 
     const useJpeg = isJpegSource;
     const output = useJpeg ? resized.toJPEG(88) : resized.toPNG();
-    const cacheExt = useJpeg ? ".jpg" : ".png";
+    const cacheExt: ".jpg" | ".png" = useJpeg ? ".jpg" : ".png";
     const mime = useJpeg ? "image/jpeg" : "image/png";
 
-    await writeDiskCache(cacheKey, output, cacheExt).catch((err) => {
-      console.warn("thumb-cache write failed:", err.message);
+    await writeDiskCache(cacheKey, output, cacheExt).catch((err: unknown) => {
+      console.warn("thumb-cache write failed:", getErrorMessage(err));
     });
     return { buffer: output, mime };
   }
 
-  async function generateAndCacheAppIcon({ appPath, lod, cacheKey }) {
-    const tierPx = TIER_MAX_PX[lod] || 1024;
+  async function generateAndCacheAppIcon({
+    appPath,
+    lod,
+    cacheKey,
+  }: GenerateAppIconParams): Promise<MediaResponse> {
+    if (!extractAppIcon) {
+      throw createStatusError("App icon extraction is not configured", 500);
+    }
+
+    const tierPx = lod === "full" ? 1024 : TIER_MAX_PX[lod];
     const { buffer: sourceBuffer, mime: sourceMime } = await extractAppIcon(appPath, {
       targetSize: tierPx,
     });
     const useJpeg = sourceMime === "image/jpeg";
-    const sourceCacheExt = useJpeg ? ".jpg" : ".png";
+    const sourceCacheExt: ".jpg" | ".png" = useJpeg ? ".jpg" : ".png";
 
     if (lod === "full") {
       if (sourceMime === "image/png" || useJpeg) {
-        await writeDiskCache(cacheKey, sourceBuffer, sourceCacheExt).catch((err) => {
-          console.warn("thumb-cache write failed:", err.message);
+        await writeDiskCache(cacheKey, sourceBuffer, sourceCacheExt).catch((err: unknown) => {
+          console.warn("thumb-cache write failed:", getErrorMessage(err));
         });
       }
       return { buffer: sourceBuffer, mime: sourceMime };
@@ -251,8 +346,8 @@ function createMediaService({
     const maxSide = Math.max(width, height);
     if (maxSide <= tierPx) {
       if (sourceMime === "image/png" || useJpeg) {
-        await writeDiskCache(cacheKey, sourceBuffer, sourceCacheExt).catch((err) => {
-          console.warn("thumb-cache write failed:", err.message);
+        await writeDiskCache(cacheKey, sourceBuffer, sourceCacheExt).catch((err: unknown) => {
+          console.warn("thumb-cache write failed:", getErrorMessage(err));
         });
       }
       return { buffer: sourceBuffer, mime: sourceMime };
@@ -267,31 +362,25 @@ function createMediaService({
     await yieldToEventLoop();
 
     const output = useJpeg ? resized.toJPEG(88) : resized.toPNG();
-    await writeDiskCache(cacheKey, output, sourceCacheExt).catch((err) => {
-      console.warn("thumb-cache write failed:", err.message);
+    await writeDiskCache(cacheKey, output, sourceCacheExt).catch((err: unknown) => {
+      console.warn("thumb-cache write failed:", getErrorMessage(err));
     });
     return { buffer: output, mime: useJpeg ? "image/jpeg" : "image/png" };
   }
 
-  async function getImageResponse(filePath, requestedLod = "512") {
+  async function getImageResponse(filePath: string, requestedLod: string = "512"): Promise<MediaResponse> {
     const isApp = isAllowedAppPath(filePath);
     if (!isApp && !isAllowedImagePath(filePath)) {
-      const err = new Error("Unsupported image file extension");
-      err.status = 403;
-      throw err;
+      throw createStatusError("Unsupported image file extension", 403);
     }
     if (!isAllowedLod(requestedLod)) {
-      const err = new Error("Invalid LOD tier");
-      err.status = 400;
-      throw err;
+      throw createStatusError("Invalid LOD tier", 400);
     }
 
     const stat = await fs.promises.stat(filePath);
     if (isApp) {
       if (!stat.isDirectory()) {
-        const err = new Error("Target app bundle is not a directory");
-        err.status = 404;
-        throw err;
+        throw createStatusError("Target app bundle is not a directory", 404);
       }
 
       let versionStat = stat;
@@ -307,12 +396,13 @@ function createMediaService({
         return cached;
       }
 
-      if (inFlight.has(cacheKey)) {
-        return inFlight.get(cacheKey);
+      const existing = inFlight.get(cacheKey);
+      if (existing) {
+        return existing;
       }
 
       const promise = runWithConcurrency(() =>
-        generateAndCacheAppIcon({ appPath: filePath, lod: requestedLod, cacheKey })
+        generateAndCacheAppIcon({ appPath: filePath, lod: requestedLod, cacheKey }),
       ).finally(() => {
         inFlight.delete(cacheKey);
       });
@@ -322,14 +412,12 @@ function createMediaService({
     }
 
     if (!stat.isFile()) {
-      const err = new Error("Target path is not a regular file");
-      err.status = 404;
-      throw err;
+      throw createStatusError("Target path is not a regular file", 404);
     }
 
     const ext = path.extname(filePath).toLowerCase();
     const isKra = ext === ".kra";
-    const lod = PASSTHROUGH_EXT.has(ext) ? "full" : requestedLod;
+    const lod: LodTier = PASSTHROUGH_EXT.has(ext) ? "full" : requestedLod;
 
     // Passthrough vectors/animated GIFs and standard full originals read straight from disk.
     if (!isKra && lod === "full") {
@@ -345,12 +433,13 @@ function createMediaService({
       return cached;
     }
 
-    if (inFlight.has(cacheKey)) {
-      return inFlight.get(cacheKey);
+    const existing = inFlight.get(cacheKey);
+    if (existing) {
+      return existing;
     }
 
     const promise = runWithConcurrency(() =>
-      generateAndCache({ filePath, ext, lod, cacheKey, preferPreview })
+      generateAndCache({ filePath, ext, lod, cacheKey, preferPreview }),
     ).finally(() => {
       inFlight.delete(cacheKey);
     });
@@ -359,9 +448,9 @@ function createMediaService({
     return promise;
   }
 
-  async function pruneCache(options = {}) {
+  async function pruneCache(options: PruneCacheOptions = {}): Promise<PruneCacheResult> {
     const limit = options.maxBytes ?? maxCacheBytes;
-    let entries;
+    let entries: Dirent[];
     try {
       entries = await fs.promises.readdir(cacheDir, { withFileTypes: true });
     } catch {
@@ -369,14 +458,14 @@ function createMediaService({
     }
 
     const now = Date.now();
-    const files = [];
+    const files: PruneFileEntry[] = [];
     let totalBytes = 0;
     let deleted = 0;
 
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const fullPath = path.join(cacheDir, entry.name);
-      let stat;
+      let stat: Stats;
       try {
         stat = await fs.promises.stat(fullPath);
       } catch {
@@ -426,12 +515,3 @@ function createMediaService({
     cacheDir,
   };
 }
-
-module.exports = {
-  createMediaService,
-  ALLOWED_LODS,
-  TIER_MAX_PX,
-  PASSTHROUGH_EXT,
-  DEFAULT_MAX_CACHE_BYTES,
-  getMimeForExt,
-};

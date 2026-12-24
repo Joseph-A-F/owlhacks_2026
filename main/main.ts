@@ -1,16 +1,64 @@
 // =============================================================================
-// main/main.js — Electron's MAIN process
+// main/main.ts — Electron's MAIN process
 // =============================================================================
 // This side has access to the real filesystem. The renderer (the UI) never
 // touches fs directly; it asks this file to do safe, specific operations via
 // IPC. Keeping that boundary makes the project easier to understand and safer.
 
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeImage } = require("electron");
-const path = require("path");
-const fs = require("fs");
-const { extractAppIcon, isAppBundlePath } = require("./appIcon");
-const { extractKraImage } = require("./kra");
-const { createMediaService } = require("./media");
+import { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeImage } from "electron";
+import path from "path";
+import fs, { Dirent } from "fs";
+import { extractAppIcon, isAppBundlePath } from "./appIcon";
+import { extractKraImage } from "./kra";
+import { createMediaService } from "./media";
+
+type ItemType = "folder" | "app" | "image" | "text" | "other";
+
+interface SavedItemState {
+  x: number | null;
+  y: number | null;
+  width: number;
+  height: number;
+}
+
+interface FolderLayoutState {
+  order: string[];
+  items: Record<string, SavedItemState>;
+}
+
+type LayoutsMap = Record<string, FolderLayoutState>;
+
+interface FileSystemItem {
+  name: string;
+  path: string;
+  type: ItemType;
+  x: number | null;
+  y: number | null;
+  width: number;
+  height: number;
+  modifiedMs?: number;
+  size?: number;
+  version?: string;
+  preview?: string;
+}
+
+interface Shortcut {
+  name: string;
+  path: string;
+}
+
+interface LayoutSaveItem {
+  name: string;
+  x: number | null;
+  y: number | null;
+  width: number;
+  height: number;
+}
+
+interface TemplateSample {
+  file: string;
+  content: string;
+}
 
 const IMAGE_EXT = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".kra"];
 const TEXT_EXT = [".txt", ".md", ".js", ".json", ".css", ".html", ".ts", ".log", ".csv"];
@@ -27,14 +75,16 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ]);
-const TEMPLATE_ASSETS_DIR = [
-  path.join(__dirname, "../../template-assets"),
-  path.join(__dirname, "../template-assets"),
-  path.join(__dirname, "template-assets"),
-  path.join(app.getAppPath(), "template-assets")
-].find((p) => fs.existsSync(p)) || path.join(__dirname, "template-assets");
 
-function isDirectoryEntry(entry, fullPath) {
+const TEMPLATE_ASSETS_DIR =
+  [
+    path.join(__dirname, "../../template-assets"),
+    path.join(__dirname, "../template-assets"),
+    path.join(__dirname, "template-assets"),
+    path.join(app.getAppPath(), "template-assets"),
+  ].find((p) => fs.existsSync(p)) || path.join(__dirname, "template-assets");
+
+function isDirectoryEntry(entry: Dirent, fullPath: string): boolean {
   if (entry.isDirectory()) return true;
   if (entry.isSymbolicLink() && isAppBundlePath(fullPath)) {
     try {
@@ -46,7 +96,7 @@ function isDirectoryEntry(entry, fullPath) {
   return false;
 }
 
-function classify(fullPath, isDirectory) {
+function classify(fullPath: string, isDirectory: boolean): ItemType {
   if (isDirectory) {
     return isAppBundlePath(fullPath) ? "app" : "folder";
   }
@@ -56,59 +106,62 @@ function classify(fullPath, isDirectory) {
   return "other";
 }
 
-function getUserDataFile(fileName) {
+function getUserDataFile(fileName: string): string {
   return path.join(app.getPath("userData"), fileName);
 }
 
-function readJsonFile(filePath, fallback) {
+function readJsonFile<T>(filePath: string, fallback: T): T {
   try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
   } catch {
     return fallback;
   }
 }
 
-function writeJsonFile(filePath, data) {
+function writeJsonFile<T>(filePath: string, data: T): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
 }
 
-function readShortcuts() {
-  const shortcuts = readJsonFile(getUserDataFile("shortcuts.json"), []);
-  return Array.isArray(shortcuts) ? shortcuts : [];
+function readShortcuts(): Shortcut[] {
+  const shortcuts = readJsonFile<unknown>(getUserDataFile("shortcuts.json"), []);
+  return Array.isArray(shortcuts) ? (shortcuts as Shortcut[]) : [];
 }
 
-function writeShortcuts(shortcuts) {
+function writeShortcuts(shortcuts: Shortcut[]): void {
   writeJsonFile(getUserDataFile("shortcuts.json"), shortcuts);
 }
 
-function readLayouts() {
-  const layouts = readJsonFile(getUserDataFile("layouts.json"), {});
-  return layouts && typeof layouts === "object" && !Array.isArray(layouts) ? layouts : {};
+function readLayouts(): LayoutsMap {
+  const layouts = readJsonFile<unknown>(getUserDataFile("layouts.json"), {});
+  return layouts && typeof layouts === "object" && !Array.isArray(layouts)
+    ? (layouts as LayoutsMap)
+    : {};
 }
 
-function writeLayouts(layouts) {
+function writeLayouts(layouts: LayoutsMap): void {
   writeJsonFile(getUserDataFile("layouts.json"), layouts);
 }
 
-function listFolder(folderPath) {
+function listFolder(folderPath: string): FileSystemItem[] {
   const layouts = readLayouts();
-  const folderState = layouts[folderPath] || { items: {}, order: [] };
+  const folderState: FolderLayoutState = layouts[folderPath] || { items: {}, order: [] };
 
-  const entries = fs.readdirSync(folderPath, { withFileTypes: true })
+  const entries: FileSystemItem[] = fs
+    .readdirSync(folderPath, { withFileTypes: true })
     .filter((entry) => entry.name !== STATE_FILE)
     .map((entry) => {
       const fullPath = path.join(folderPath, entry.name);
       const type = classify(fullPath, isDirectoryEntry(entry, fullPath));
-      const saved = folderState.items[entry.name] || {};
-      const item = {
+      const saved: Partial<SavedItemState> = folderState.items[entry.name] || {};
+      const item: FileSystemItem = {
         name: entry.name,
         path: fullPath,
         type,
-        x: Number.isFinite(saved.x) ? saved.x : null,
-        y: Number.isFinite(saved.y) ? saved.y : null,
-        width: Number.isFinite(saved.width) ? saved.width : 150,
-        height: Number.isFinite(saved.height) ? saved.height : 150,
+        x: typeof saved.x === "number" && Number.isFinite(saved.x) ? saved.x : null,
+        y: typeof saved.y === "number" && Number.isFinite(saved.y) ? saved.y : null,
+        width: typeof saved.width === "number" && Number.isFinite(saved.width) ? saved.width : 150,
+        height: typeof saved.height === "number" && Number.isFinite(saved.height) ? saved.height : 150,
       };
 
       try {
@@ -145,11 +198,12 @@ function listFolder(folderPath) {
     });
 
   // Preserve the user's saved order. New items are appended naturally.
-  const byName = new Map(entries.map((item) => [item.name, item]));
-  const ordered = [];
+  const byName = new Map<string, FileSystemItem>(entries.map((item) => [item.name, item]));
+  const ordered: FileSystemItem[] = [];
   for (const name of folderState.order || []) {
-    if (byName.has(name)) {
-      ordered.push(byName.get(name));
+    const item = byName.get(name);
+    if (item) {
+      ordered.push(item);
       byName.delete(name);
     }
   }
@@ -162,7 +216,7 @@ function listFolder(folderPath) {
   return ordered;
 }
 
-function uniqueDestination(destFolder, originalName) {
+function uniqueDestination(destFolder: string, originalName: string): string {
   const ext = path.extname(originalName);
   const base = path.basename(originalName, ext);
   let destName = originalName;
@@ -174,7 +228,7 @@ function uniqueDestination(destFolder, originalName) {
   return path.join(destFolder, destName);
 }
 
-function copyEntryRecursive(sourcePath, destinationFolder) {
+function copyEntryRecursive(sourcePath: string, destinationFolder: string): string {
   const sourceStat = fs.statSync(sourcePath);
   const originalName = path.basename(sourcePath);
   const destinationPath = uniqueDestination(destinationFolder, originalName);
@@ -190,18 +244,18 @@ function copyEntryRecursive(sourcePath, destinationFolder) {
   return path.basename(destinationPath);
 }
 
-function createWindow() {
-  const preloadPath = [
-    path.join(__dirname, "../preload/preload.js"),
-    path.join(__dirname, "preload.js")
-  ].find((p) => fs.existsSync(p)) || path.join(__dirname, "preload.js");
+function createWindow(): void {
+  const preloadPath =
+    [path.join(__dirname, "../preload/preload.js"), path.join(__dirname, "preload.js")].find((p) =>
+      fs.existsSync(p),
+    ) || path.join(__dirname, "preload.js");
 
   const win = new BrowserWindow({
     width: 1280,
     height: 850,
     minWidth: 400,
     minHeight: 400,
-    titleBarStyle: 'hiddenInset',
+    titleBarStyle: "hiddenInset",
     backgroundColor: "#012a3a",
     webPreferences: {
       preload: preloadPath,
@@ -213,34 +267,47 @@ function createWindow() {
   if (process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL);
   } else {
-    const indexPath = [
-      path.join(__dirname, "../renderer/index.html"),
-      path.join(__dirname, "out/renderer/index.html"),
-      path.join(app.getAppPath(), "out/renderer/index.html"),
-      path.join(__dirname, "renderer/index.html")
-    ].find((p) => fs.existsSync(p)) || path.join(__dirname, "renderer/index.html");
+    const indexPath =
+      [
+        path.join(__dirname, "../renderer/index.html"),
+        path.join(__dirname, "out/renderer/index.html"),
+        path.join(app.getAppPath(), "out/renderer/index.html"),
+        path.join(__dirname, "renderer/index.html"),
+      ].find((p) => fs.existsSync(p)) || path.join(__dirname, "renderer/index.html");
     win.loadFile(indexPath);
   }
+}
+
+function getMediaErrorStatus(error: unknown): number {
+  if (error && typeof error === "object") {
+    if ("status" in error && typeof error.status === "number" && Number.isInteger(error.status)) {
+      return error.status;
+    }
+    if ("code" in error && error.code === "ENOENT") {
+      return 404;
+    }
+  }
+  return 500;
 }
 
 // -----------------------------------------------------------------------------
 // Filesystem IPC
 // -----------------------------------------------------------------------------
-ipcMain.handle("fs:deleteItem", async (_event, filePath) => {
+ipcMain.handle("fs:deleteItem", async (_event, filePath: string) => {
   return shell.trashItem(filePath);
 });
 
-
 const MAX_FOLDER_SIZE_ENTRIES = 20000;
 
-async function measureFolderSize(rootPath, maxEntries = MAX_FOLDER_SIZE_ENTRIES) {
+async function measureFolderSize(rootPath: string, maxEntries = MAX_FOLDER_SIZE_ENTRIES): Promise<number> {
   let totalBytes = 0;
   let visited = 0;
-  const stack = [rootPath];
+  const stack: string[] = [rootPath];
 
   while (stack.length > 0 && visited < maxEntries) {
     const currentDir = stack.pop();
-    let entries;
+    if (!currentDir) continue;
+    let entries: Dirent[];
     try {
       entries = await fs.promises.readdir(currentDir, { withFileTypes: true });
     } catch {
@@ -268,9 +335,9 @@ async function measureFolderSize(rootPath, maxEntries = MAX_FOLDER_SIZE_ENTRIES)
   return totalBytes;
 }
 
-ipcMain.handle("fs:getFolderSizes", async (_event, folderPaths) => {
+ipcMain.handle("fs:getFolderSizes", async (_event, folderPaths: unknown): Promise<Record<string, number>> => {
   if (!Array.isArray(folderPaths)) return {};
-  const sizes = {};
+  const sizes: Record<string, number> = {};
   for (const folderPath of folderPaths) {
     if (typeof folderPath !== "string") continue;
     sizes[folderPath] = await measureFolderSize(folderPath);
@@ -278,21 +345,29 @@ ipcMain.handle("fs:getFolderSizes", async (_event, folderPaths) => {
   return sizes;
 });
 
-ipcMain.handle("fs:list", async (_event, { folderPath }) => {
+ipcMain.handle("fs:list", async (_event, { folderPath }: { folderPath: string }): Promise<FileSystemItem[]> => {
   return listFolder(folderPath);
 });
 
-ipcMain.handle("fs:readText", async (_event, filePath) => {
+ipcMain.handle("fs:readText", async (_event, filePath: string): Promise<string> => {
   return fs.readFileSync(filePath, "utf8");
 });
 
-ipcMain.handle("fs:createTemplate", async (_event, rootPath) => {
-  const textLayout = {
+ipcMain.handle("fs:createTemplate", async (_event, rootPath: string): Promise<string> => {
+  const textLayout: Record<string, TemplateSample[]> = {
     Documents: [
-      { file: "welcome.txt", content: "Welcome to Bubble File Manager!\n\nTry resizing, dragging, renaming, and opening this file.\nYour layout is saved automatically." },
+      {
+        file: "welcome.txt",
+        content:
+          "Welcome to Bubble File Manager!\n\nTry resizing, dragging, renaming, and opening this file.\nYour layout is saved automatically.",
+      },
     ],
     Miscellaneous: [
-      { file: "readme.txt", content: "Files that do not fit the image/text categories can live here.\n\nTry creating your own folders and dropping files into them." },
+      {
+        file: "readme.txt",
+        content:
+          "Files that do not fit the image/text categories can live here.\n\nTry creating your own folders and dropping files into them.",
+      },
     ],
   };
 
@@ -322,47 +397,53 @@ ipcMain.handle("fs:createTemplate", async (_event, rootPath) => {
   return rootPath;
 });
 
-ipcMain.handle("dialog:chooseFolder", async () => {
+ipcMain.handle("dialog:chooseFolder", async (): Promise<string | null> => {
   const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
   return result.canceled ? null : result.filePaths[0];
 });
 
-ipcMain.handle("dialog:chooseFiles", async () => {
+ipcMain.handle("dialog:chooseFiles", async (): Promise<string[]> => {
   const result = await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"] });
   return result.canceled ? [] : result.filePaths;
 });
 
-ipcMain.handle("fs:copyEntriesInto", async (_event, { destFolder, sourcePaths }) => {
-  return sourcePaths.map((sourcePath) => copyEntryRecursive(sourcePath, destFolder));
-});
+ipcMain.handle(
+  "fs:copyEntriesInto",
+  async (_event, { destFolder, sourcePaths }: { destFolder: string; sourcePaths: string[] }): Promise<string[]> => {
+    return sourcePaths.map((sourcePath) => copyEntryRecursive(sourcePath, destFolder));
+  },
+);
 
-ipcMain.handle("fs:saveLayout", async (_event, { folderPath, items }) => {
-  const layouts = readLayouts();
-  const folderItems = {};
-  for (const item of items) {
-    folderItems[item.name] = {
-      x: Number.isFinite(item.x) ? Math.round(item.x) : null,
-      y: Number.isFinite(item.y) ? Math.round(item.y) : null,
-      width: Number.isFinite(item.width) ? Math.round(item.width) : 150,
-      height: Number.isFinite(item.height) ? Math.round(item.height) : 150,
+ipcMain.handle(
+  "fs:saveLayout",
+  async (_event, { folderPath, items }: { folderPath: string; items: LayoutSaveItem[] }): Promise<boolean> => {
+    const layouts = readLayouts();
+    const folderItems: Record<string, SavedItemState> = {};
+    for (const item of items) {
+      folderItems[item.name] = {
+        x: typeof item.x === "number" && Number.isFinite(item.x) ? Math.round(item.x) : null,
+        y: typeof item.y === "number" && Number.isFinite(item.y) ? Math.round(item.y) : null,
+        width: typeof item.width === "number" && Number.isFinite(item.width) ? Math.round(item.width) : 150,
+        height: typeof item.height === "number" && Number.isFinite(item.height) ? Math.round(item.height) : 150,
+      };
+    }
+    layouts[folderPath] = {
+      order: items.map((item) => item.name),
+      items: folderItems,
     };
-  }
-  layouts[folderPath] = {
-    order: items.map((item) => item.name),
-    items: folderItems,
-  };
-  writeLayouts(layouts);
+    writeLayouts(layouts);
+    return true;
+  },
+);
+
+ipcMain.handle("shortcuts:get", async (): Promise<Shortcut[]> => readShortcuts());
+
+ipcMain.handle("shortcuts:save", async (_event, shortcuts: unknown): Promise<boolean> => {
+  writeShortcuts(Array.isArray(shortcuts) ? (shortcuts as Shortcut[]) : []);
   return true;
 });
 
-ipcMain.handle("shortcuts:get", async () => readShortcuts());
-
-ipcMain.handle("shortcuts:save", async (_event, shortcuts) => {
-  writeShortcuts(Array.isArray(shortcuts) ? shortcuts : []);
-  return true;
-});
-
-ipcMain.handle("shell:openPath", async (_event, filePath) => shell.openPath(filePath));
+ipcMain.handle("shell:openPath", async (_event, filePath: string): Promise<string> => shell.openPath(filePath));
 
 // -----------------------------------------------------------------------------
 // App Lifecycle
@@ -378,7 +459,7 @@ app.whenReady().then(() => {
   });
 
   protocol.handle("bubble-media", async (request) => {
-    let url;
+    let url: URL;
     try {
       url = new URL(request.url);
     } catch {
@@ -397,22 +478,22 @@ app.whenReady().then(() => {
 
     try {
       const { buffer, mime } = await mediaService.getImageResponse(filePath, lod);
-      return new Response(buffer, {
+      return new Response(new Uint8Array(buffer), {
         status: 200,
         headers: {
           "Content-Type": mime,
           "Cache-Control": "public, max-age=31536000, immutable",
         },
       });
-    } catch (error) {
-      const status = Number.isInteger(error?.status) ? error.status : error?.code === "ENOENT" ? 404 : 500;
+    } catch (error: unknown) {
+      const status = getMediaErrorStatus(error);
       console.error("bubble-media error:", filePath, error);
       return new Response(status === 404 ? "Not Found" : status === 403 ? "Forbidden" : "Media Error", { status });
     }
   });
 
   // Non-blocking cache pruning so startup stays instant.
-  mediaService.pruneCache().catch((err) => {
+  mediaService.pruneCache().catch((err: unknown) => {
     console.warn("thumb-cache prune failed:", err);
   });
 
