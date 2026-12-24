@@ -121,6 +121,8 @@ interface AppState {
     navigateInto: (item: FileSystemItem) => Promise<void>;
     /** Updates a single bubble's in-memory coordinates without writing to disk. */
     updateItemPosition: (path: string, x: number, y: number) => void;
+    /** Updates multiple bubbles' in-memory coordinates in a single state update without writing to disk. */
+    updateItemsPositions: (updates: Array<{ path: string; x: number; y: number }>) => void;
     /** Updates a single bubble's in-memory width and height without writing to disk. */
     updateItemSize: (path: string, width: number, height: number) => void;
     /** Stores an image bubble's intrinsic aspect ratio and snaps its dimensions to match while preserving scale. */
@@ -210,6 +212,17 @@ export const useStore = create<AppState>()((set, get) => ({
             currentItems: state.currentItems.map(item =>
                 item.path === path ? { ...item, x, y } : item
             )
+        }));
+    },
+
+    updateItemsPositions: (updates) => {
+        if (updates.length === 0) return;
+        const byPath = new Map(updates.map(update => [update.path, update]));
+        set((state) => ({
+            currentItems: state.currentItems.map(item => {
+                const next = byPath.get(item.path);
+                return next ? { ...item, x: next.x, y: next.y } : item;
+            })
         }));
     },
 

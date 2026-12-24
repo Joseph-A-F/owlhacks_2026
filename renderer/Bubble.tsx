@@ -19,6 +19,7 @@ const TIER_MAX_PX: Record<LodTier, number> = {
 };
 const LOD_HYSTERESIS = 0.8; // 20% deadband before stepping down to prevent thrashing.
 const ASPECT_RATIO_EPSILON = 0.01;
+const LOW_DETAIL_ZOOM_THRESHOLD = 0.3; // Hide text and simplify thumbnails below 30% zoom.
 
 function pickLodTier(renderedPx: number, current: LodTier | null): LodTier {
     let ideal: LodTier = 'full';
@@ -44,6 +45,12 @@ interface BubbleProps {
 
 type InteractionMode = 'idle' | 'dragging' | 'resizing';
 
+interface DragItemSnapshot {
+    path: string;
+    x: number;
+    y: number;
+}
+
 interface InteractionState {
     mode: InteractionMode;
     pointerId: number | null;
@@ -54,6 +61,7 @@ interface InteractionState {
     originalWidth: number;
     originalHeight: number;
     didDrag: boolean;
+    dragItems: DragItemSnapshot[];
 }
 
 export default function Bubble({ item }: BubbleProps) {
@@ -64,8 +72,10 @@ export default function Bubble({ item }: BubbleProps) {
 
     // Store subscriptions & actions
     const isSelected = useStore(state => state.selectedPaths.includes(item.path)); // Root <article> className ('selected')
+    const isLowDetail = useStore(state => state.zoom < LOW_DETAIL_ZOOM_THRESHOLD); // Root <article> className ('low-detail'); boolean selector only re-renders on threshold crossings.
     const settledZoom = useStore(state => (item.type === 'image' && !isPassthroughImage ? state.settledZoom : 1));
     const updateItemPosition = useStore(state => state.updateItemPosition); // attachWindowListeners (dragging) and finishInteraction (Escape restore)
+    const updateItemsPositions = useStore(state => state.updateItemsPositions); // attachWindowListeners (group dragging) and finishInteraction (Escape restore)
     const updateItemSize = useStore(state => state.updateItemSize); // attachWindowListeners (resizing) and finishInteraction (Escape restore)
     const setItemAspectRatio = useStore(state => state.setItemAspectRatio); // handleImageLoad
     const setSelectedPaths = useStore(state => state.setSelectedPaths); // finishInteraction (click), handlePointerDownCard, handlePointerDownBubble
@@ -128,6 +138,7 @@ export default function Bubble({ item }: BubbleProps) {
         originalWidth: 0,
         originalHeight: 0,
         didDrag: false,
+        dragItems: [],
     });
     const removeWindowListenersRef = useRef<(() => void) | null>(null);
 
@@ -212,13 +223,14 @@ export default function Bubble({ item }: BubbleProps) {
             return;
         }
 
-        const { mode, pointerId, didDrag, originalX, originalY, originalWidth, originalHeight } = current;
+        const { mode, pointerId, didDrag, originalX, originalY, originalWidth, originalHeight, dragItems } = current;
         const path = itemPathRef.current;
 
         // Reset ref before releasing capture/listeners so re-entrant lostpointercapture is a no-op.
         current.mode = 'idle';
         current.pointerId = null;
         current.didDrag = false;
+        current.dragItems = [];
 
         detachWindowListeners();
         releaseCapture(pointerId);
@@ -226,14 +238,18 @@ export default function Bubble({ item }: BubbleProps) {
 
         if (options?.restoreOriginal) {
             if (mode === 'dragging') {
-                updateItemPosition(path, originalX, originalY);
+                if (dragItems.length > 1) {
+                    updateItemsPositions(dragItems);
+                } else {
+                    updateItemPosition(path, originalX, originalY);
+                }
             } else if (mode === 'resizing') {
                 updateItemSize(path, originalWidth, originalHeight);
             }
         } else if (options?.isClickSelection && mode === 'dragging' && !didDrag) {
             setSelectedPaths([path]);
         }
-    }, [detachWindowListeners, releaseCapture, setSelectedPaths, updateItemPosition, updateItemSize]);
+    }, [detachWindowListeners, releaseCapture, setSelectedPaths, updateItemPosition, updateItemsPositions, updateItemSize]);
 
     const attachWindowListeners = useCallback(() => {
         detachWindowListeners();
@@ -258,7 +274,17 @@ export default function Bubble({ item }: BubbleProps) {
                 if (!current.didDrag && Math.hypot(rawDx, rawDy) > 3) {
                     current.didDrag = true;
                 }
-                updateItemPosition(path, current.originalX + dx, current.originalY + dy);
+                if (current.dragItems.length > 1) {
+                    updateItemsPositions(
+                        current.dragItems.map(entry => ({
+                            path: entry.path,
+                            x: entry.x + dx,
+                            y: entry.y + dy,
+                        }))
+                    );
+                } else {
+                    updateItemPosition(path, current.originalX + dx, current.originalY + dy);
+                }
                 return;
             }
 
@@ -326,7 +352,7 @@ export default function Bubble({ item }: BubbleProps) {
             window.removeEventListener('keydown', handleWindowKeyDown);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
-    }, [detachWindowListeners, finishInteraction, updateItemPosition, updateItemSize]);
+    }, [detachWindowListeners, finishInteraction, updateItemPosition, updateItemsPositions, updateItemSize]);
 
     useEffect(() => {
         return () => {
@@ -345,6 +371,14 @@ export default function Bubble({ item }: BubbleProps) {
             finishInteraction();
         }
 
+        const { selectedPaths, currentItems } = useStore.getState();
+        const selectedSet = new Set(selectedPaths);
+        const dragItems = mode === 'dragging' && selectedSet.has(item.path)
+            ? currentItems
+                .filter(entry => selectedSet.has(entry.path))
+                .map(entry => ({ path: entry.path, x: entry.x || 0, y: entry.y || 0 }))
+            : [{ path: item.path, x: item.x || 0, y: item.y || 0 }];
+
         interactionRef.current = {
             mode,
             pointerId: e.pointerId,
@@ -355,6 +389,7 @@ export default function Bubble({ item }: BubbleProps) {
             originalWidth: item.width || DEFAULT_BUBBLE_SIZE,
             originalHeight: item.height || DEFAULT_BUBBLE_SIZE,
             didDrag: false,
+            dragItems,
         };
 
         try {
@@ -445,9 +480,11 @@ export default function Bubble({ item }: BubbleProps) {
         e.stopPropagation();
     };
 
+    const hasThumbnail = item.type === 'image' && !loadError && Boolean(displayedSrc);
+
     return (
         <article
-            className={`bubble ${item.type} ${isKra ? 'kra' : ''} ${isDragging ? 'dragging' : ''} ${isSelected ? 'selected' : ''}`}
+            className={`bubble ${item.type} ${isKra ? 'kra' : ''} ${isDragging ? 'dragging' : ''} ${isSelected ? 'selected' : ''} ${isLowDetail ? 'low-detail' : ''}`}
             data-bubble-path={item.path}
             title="Click to select • Shift/Cmd+click to multi-select • middle-click to focus • double-click to open"
             style={{ left: item.x || 0, top: item.y || 0 }}
@@ -463,8 +500,8 @@ export default function Bubble({ item }: BubbleProps) {
                 onPointerDown={handlePointerDownCard}
                 onLostPointerCapture={handleLostPointerCapture}
             >
-                <div className="card-content">
-                    {item.type === 'image' && !loadError && displayedSrc && (
+                <div className={`card-content ${hasThumbnail ? 'has-thumbnail' : ''}`}>
+                    {hasThumbnail && (
                         <img
                             src={displayedSrc}
                             alt={item.name}

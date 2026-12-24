@@ -1,6 +1,7 @@
 import type { DragEvent, PointerEvent } from 'react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Bubble from './Bubble';
+import SelectionDock from './SelectionDock';
 import { clamp, DEFAULT_BUBBLE_SIZE, getImageDimensions, useStore } from './store';
 import type { FileSystemItem } from './types';
 
@@ -10,12 +11,62 @@ const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
 const MAX_FOCUS_ZOOM = 8;
 const FOCUS_DURATION_MS = 350;
+const BOX_SELECT_THRESHOLD_PX = 3;
 
 interface ItemBounds {
   minX: number;
   minY: number;
   maxX: number;
   maxY: number;
+}
+
+interface SelectionBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function boundsOverlap(a: ItemBounds, b: ItemBounds): boolean {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+}
+
+function pathArraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function getItemBoundsInContent(
+  item: FileSystemItem,
+  cardEl: HTMLElement | undefined,
+  content: HTMLElement | null,
+  includeLabel: boolean
+): ItemBounds {
+  if (content && cardEl) {
+    const cardBounds = getElementBoundsInContent(cardEl, content);
+    return {
+      minX: cardBounds.minX,
+      minY: cardBounds.minY,
+      maxX: cardBounds.maxX,
+      maxY: cardBounds.maxY + (includeLabel ? BUBBLE_LABEL_ALLOWANCE : 0),
+    };
+  }
+
+  const left = item.x ?? 0;
+  const top = item.y ?? 0;
+  const width = item.width || DEFAULT_BUBBLE_SIZE;
+  const height = item.height || DEFAULT_BUBBLE_SIZE;
+  const extraBorder = item.type === 'image' ? IMAGE_FRAME_TOTAL : 0;
+
+  return {
+    minX: left,
+    minY: top,
+    maxX: left + width + extraBorder,
+    maxY: top + height + extraBorder + (includeLabel ? BUBBLE_LABEL_ALLOWANCE : 0),
+  };
 }
 
 function getElementBoundsInContent(el: HTMLElement, content: HTMLElement): ItemBounds {
@@ -64,27 +115,13 @@ function getItemsBoundsFromDom(
 
   for (const item of items) {
     const bubbleEl = bubbleByPath.get(item.path);
-    const cardEl = bubbleEl?.querySelector<HTMLElement>('.card');
+    const cardEl = bubbleEl?.querySelector<HTMLElement>('.card') ?? undefined;
+    const itemBounds = getItemBoundsInContent(item, cardEl, content, includeLabel);
 
-    if (content && cardEl) {
-      const cardBounds = getElementBoundsInContent(cardEl, content);
-      minX = Math.min(minX, cardBounds.minX);
-      minY = Math.min(minY, cardBounds.minY);
-      maxX = Math.max(maxX, cardBounds.maxX);
-      maxY = Math.max(maxY, cardBounds.maxY + (includeLabel ? BUBBLE_LABEL_ALLOWANCE : 0));
-      continue;
-    }
-
-    const left = item.x ?? 0;
-    const top = item.y ?? 0;
-    const width = item.width || DEFAULT_BUBBLE_SIZE;
-    const height = item.height || DEFAULT_BUBBLE_SIZE;
-    const extraBorder = item.type === 'image' ? IMAGE_FRAME_TOTAL : 0;
-
-    minX = Math.min(minX, left);
-    minY = Math.min(minY, top);
-    maxX = Math.max(maxX, left + width + extraBorder);
-    maxY = Math.max(maxY, top + height + extraBorder + (includeLabel ? BUBBLE_LABEL_ALLOWANCE : 0));
+    minX = Math.min(minX, itemBounds.minX);
+    minY = Math.min(minY, itemBounds.minY);
+    maxX = Math.max(maxX, itemBounds.maxX);
+    maxY = Math.max(maxY, itemBounds.maxY);
   }
 
   return { minX, minY, maxX, maxY };
@@ -126,6 +163,7 @@ export default function Board() {
   const setPan = useStore(state => state.setPan);
   const setZoom = useStore(state => state.setZoom);
   const setSettledZoom = useStore(state => state.setSettledZoom);
+  const setSelectedPaths = useStore(state => state.setSelectedPaths);
   const clearSelection = useStore(state => state.clearSelection);
   const clearFocusRequest = useStore(state => state.clearFocusRequest);
   const openFolder = useStore(state => state.openFolder);
@@ -139,6 +177,7 @@ export default function Board() {
   const [isFocusing, setIsFocusing] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [ripple, setRipple] = useState<{ x: number, y: number } | null>(null);
+  const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
   const panStateRef = useRef<{
     active: boolean;
     pointerId: number | null;
@@ -147,6 +186,26 @@ export default function Board() {
     offsetY: number;
   }>({ active: false, pointerId: null, buttonMask: 0, offsetX: 0, offsetY: 0 });
   const removePanListenersRef = useRef<(() => void) | null>(null);
+  const boxSelectStateRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    didDrag: boolean;
+    baseSelection: string[];
+    itemBounds: Array<{ path: string; bounds: ItemBounds }>;
+    lastSelection: string[];
+  }>({
+    active: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    didDrag: false,
+    baseSelection: [],
+    itemBounds: [],
+    lastSelection: [],
+  });
+  const removeBoxSelectListenersRef = useRef<(() => void) | null>(null);
 
   const releaseBoardCapture = useCallback((pointerId: number | null) => {
     const board = boardRef.current;
@@ -167,6 +226,13 @@ export default function Board() {
     }
   }, []);
 
+  const detachBoxSelectListeners = useCallback(() => {
+    if (removeBoxSelectListenersRef.current) {
+      removeBoxSelectListenersRef.current();
+      removeBoxSelectListenersRef.current = null;
+    }
+  }, []);
+
   const finishPanning = useCallback((pointerId?: number) => {
     const current = panStateRef.current;
     if (!current.active) return;
@@ -181,7 +247,30 @@ export default function Board() {
     releaseBoardCapture(activePointerId);
   }, [detachPanListeners, releaseBoardCapture]);
 
-  // Clean up active pan listeners, pointer capture, and pan state on unmount.
+  const finishBoxSelect = useCallback((options?: { pointerId?: number; restoreSelection?: boolean }) => {
+    const current = boxSelectStateRef.current;
+    if (!current.active) return;
+    if (options?.pointerId !== undefined && current.pointerId !== null && options.pointerId !== current.pointerId) {
+      return;
+    }
+    const activePointerId = current.pointerId;
+    const baseSelection = current.baseSelection;
+    const didDrag = current.didDrag;
+    current.active = false;
+    current.pointerId = null;
+    current.didDrag = false;
+    current.baseSelection = [];
+    current.itemBounds = [];
+    current.lastSelection = [];
+    detachBoxSelectListeners();
+    releaseBoardCapture(activePointerId);
+    setSelectionBox(null);
+    if (options?.restoreSelection && didDrag) {
+      setSelectedPaths(baseSelection);
+    }
+  }, [detachBoxSelectListeners, releaseBoardCapture, setSelectedPaths]);
+
+  // Clean up active pan/box-select listeners, pointer capture, and state on unmount.
   useEffect(() => {
     return () => {
       detachPanListeners();
@@ -189,8 +278,17 @@ export default function Board() {
       panStateRef.current.active = false;
       panStateRef.current.pointerId = null;
       panStateRef.current.buttonMask = 0;
+
+      detachBoxSelectListeners();
+      releaseBoardCapture(boxSelectStateRef.current.pointerId);
+      boxSelectStateRef.current.active = false;
+      boxSelectStateRef.current.pointerId = null;
+      boxSelectStateRef.current.didDrag = false;
+      boxSelectStateRef.current.baseSelection = [];
+      boxSelectStateRef.current.itemBounds = [];
+      boxSelectStateRef.current.lastSelection = [];
     };
-  }, [detachPanListeners, releaseBoardCapture]);
+  }, [detachPanListeners, detachBoxSelectListeners, releaseBoardCapture]);
 
   const stopFocusAnimation = useCallback(() => {
     if (focusTimeoutRef.current !== null) {
@@ -354,12 +452,160 @@ export default function Board() {
     }
   };
 
+  const startBoxSelect = (e: PointerEvent<HTMLElement>) => {
+    const board = boardRef.current;
+    if (!board) return;
+
+    e.preventDefault();
+    stopFocusAnimation();
+    if (panStateRef.current.active) finishPanning();
+    if (boxSelectStateRef.current.active) finishBoxSelect();
+
+    const rect = board.getBoundingClientRect();
+    const startX = e.clientX - rect.left;
+    const startY = e.clientY - rect.top;
+    const content = board.querySelector<HTMLElement>('#board-content');
+    const cardByPath = new Map<string, HTMLElement>();
+    if (content) {
+      content.querySelectorAll<HTMLElement>('[data-bubble-path]').forEach(el => {
+        const bubblePath = el.dataset.bubblePath;
+        const cardEl = el.querySelector<HTMLElement>('.card');
+        if (bubblePath && cardEl) cardByPath.set(bubblePath, cardEl);
+      });
+    }
+
+    const { currentItems: items, selectedPaths } = useStore.getState();
+    const baseSelection = [...selectedPaths];
+    const itemBounds = items.map(item => ({
+      path: item.path,
+      bounds: getItemBoundsInContent(item, cardByPath.get(item.path), content, false),
+    }));
+
+    boxSelectStateRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX,
+      startY,
+      didDrag: false,
+      baseSelection,
+      itemBounds,
+      lastSelection: baseSelection,
+    };
+
+    try {
+      board.setPointerCapture(e.pointerId);
+    } catch {
+      // Window listeners still drive and terminate box selection cleanly if capture fails.
+    }
+
+    const handleWindowPointerMove = (moveEvent: globalThis.PointerEvent) => {
+      const current = boxSelectStateRef.current;
+      if (!current.active || current.pointerId !== moveEvent.pointerId) return;
+      if (moveEvent.pointerType === 'mouse' && (moveEvent.buttons & 1) === 0) {
+        finishBoxSelect({ pointerId: moveEvent.pointerId });
+        return;
+      }
+
+      const activeBoard = boardRef.current;
+      if (!activeBoard) return;
+      const boardRect = activeBoard.getBoundingClientRect();
+      const currentX = moveEvent.clientX - boardRect.left;
+      const currentY = moveEvent.clientY - boardRect.top;
+
+      if (!current.didDrag) {
+        if (Math.hypot(currentX - current.startX, currentY - current.startY) < BOX_SELECT_THRESHOLD_PX) {
+          return;
+        }
+        current.didDrag = true;
+      }
+
+      const left = Math.min(current.startX, currentX);
+      const top = Math.min(current.startY, currentY);
+      const width = Math.abs(currentX - current.startX);
+      const height = Math.abs(currentY - current.startY);
+      setSelectionBox({ left, top, width, height });
+
+      const { panX: currentPanX, panY: currentPanY, zoom: currentZoom } = useStore.getState();
+      const boxInContent: ItemBounds = {
+        minX: (left - currentPanX) / currentZoom,
+        minY: (top - currentPanY) / currentZoom,
+        maxX: (left + width - currentPanX) / currentZoom,
+        maxY: (top + height - currentPanY) / currentZoom,
+      };
+
+      const nextSelectionSet = new Set(current.baseSelection);
+      for (const entry of current.itemBounds) {
+        if (boundsOverlap(boxInContent, entry.bounds)) {
+          nextSelectionSet.add(entry.path);
+        }
+      }
+
+      const nextSelection = Array.from(nextSelectionSet);
+      if (!pathArraysEqual(current.lastSelection, nextSelection)) {
+        current.lastSelection = nextSelection;
+        setSelectedPaths(nextSelection);
+      }
+    };
+
+    const handleWindowPointerUp = (endEvent: globalThis.PointerEvent) => {
+      finishBoxSelect({ pointerId: endEvent.pointerId });
+    };
+
+    const handleWindowPointerCancel = (endEvent: globalThis.PointerEvent) => {
+      finishBoxSelect({ pointerId: endEvent.pointerId, restoreSelection: true });
+    };
+
+    const handleWindowBlur = () => {
+      finishBoxSelect();
+    };
+
+    const handleWindowContextMenu = () => {
+      finishBoxSelect();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) finishBoxSelect();
+    };
+
+    const handleWindowKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === 'Escape') {
+        finishBoxSelect({ restoreSelection: true });
+      }
+    };
+
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerCancel);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('contextmenu', handleWindowContextMenu);
+    window.addEventListener('keydown', handleWindowKeyDown);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    removeBoxSelectListenersRef.current = () => {
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+      window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', handleWindowPointerCancel);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('contextmenu', handleWindowContextMenu);
+      window.removeEventListener('keydown', handleWindowKeyDown);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  };
+
   const handlePointerDown = (e: PointerEvent<HTMLElement>) => {
     const target = e.target as HTMLElement;
     if (target.classList.contains("board") || target.id === "board-content" || target.closest(".empty-state") || (target.closest(".welcome") && target.tagName !== "BUTTON")) {
+      if (e.button === 0 && e.shiftKey && hasActiveFolder) {
+        startBoxSelect(e);
+        return;
+      }
+
       stopFocusAnimation();
       if (e.button === 0) {
         clearSelection();
+      }
+      if (boxSelectStateRef.current.active) {
+        finishBoxSelect();
       }
       if (panStateRef.current.active) {
         finishPanning();
@@ -436,6 +682,7 @@ export default function Board() {
 
   const handleLostPointerCapture = (e: PointerEvent<HTMLElement>) => {
     finishPanning(e.pointerId);
+    finishBoxSelect({ pointerId: e.pointerId });
   };
 
   const handleDragOver = (e: DragEvent<HTMLElement>) => {
@@ -517,7 +764,7 @@ export default function Board() {
   return (
     <section
       ref={boardRef}
-      className={`board ${isDragOver ? 'drag-over' : ''}`}
+      className={`board ${isDragOver ? 'drag-over' : ''} ${selectionBox ? 'box-selecting' : ''}`}
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
       onLostPointerCapture={handleLostPointerCapture}
@@ -545,6 +792,18 @@ export default function Board() {
           currentItems.map(item => <Bubble key={item.path} item={item} />)
         )}
       </div>
+      {selectionBox && (
+        <div
+          className="selection-box"
+          style={{
+            left: selectionBox.left,
+            top: selectionBox.top,
+            width: selectionBox.width,
+            height: selectionBox.height,
+          }}
+        />
+      )}
+      <SelectionDock />
       {ripple && (
         <div className="drop-ripple" style={{ left: ripple.x, top: ripple.y }} />
       )}
