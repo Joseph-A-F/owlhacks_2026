@@ -25,11 +25,12 @@ const SORT_MODES: SortMode[] = [
   { id: 'size', label: 'Size' },
 ];
 
-// Ordering for the "Type" sort mode; unrecognized types (e.g. 'other'/'unknown') fall through to rank 3.
+// Ordering for the "Type" sort mode; unrecognized types (e.g. 'other'/'unknown') fall through to rank 4.
 const TYPE_ORDER: Record<string, number> = {
   folder: 0,
-  image: 1,
-  text: 2,
+  app: 1,
+  image: 2,
+  text: 3,
 };
 
 // Natural numeric, case-insensitive collator so names like "img2" sort before "img10".
@@ -49,7 +50,7 @@ function getOuterDimensions(item: FileSystemItem): { outerWidth: number; outerHe
 // Comparator for the active sort mode, always falling back to natural name order for ties.
 function compareItems(a: FileSystemItem, b: FileSystemItem, mode: SortModeId): number {
   if (mode === 'type') {
-    const rankDiff = (TYPE_ORDER[a.type] ?? 3) - (TYPE_ORDER[b.type] ?? 3);
+    const rankDiff = (TYPE_ORDER[a.type] ?? 4) - (TYPE_ORDER[b.type] ?? 4);
     if (rankDiff !== 0) return rankDiff;
   } else if (mode === 'size') {
     const areaA = (a.width || DEFAULT_BUBBLE_SIZE) * (a.height || DEFAULT_BUBBLE_SIZE);

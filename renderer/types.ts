@@ -3,7 +3,7 @@ export type LodTier = '256' | '512' | '1024' | 'full';
 export interface FileSystemItem {
     name: string;
     path: string;
-    type: 'folder' | 'image' | 'text' | 'unknown';
+    type: 'folder' | 'image' | 'text' | 'app' | 'unknown';
     x: number | null;
     y: number | null;
     width: number;

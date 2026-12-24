@@ -66,6 +66,8 @@ interface InteractionState {
 
 export default function Bubble({ item }: BubbleProps) {
     const lowerPath = item.path.toLowerCase();
+    const isApp = item.type === 'app';
+    const isThumbnailItem = item.type === 'image' || isApp;
     const isKra = item.type === 'image' && lowerPath.endsWith('.kra');
     const isPassthroughImage =
         item.type === 'image' && (lowerPath.endsWith('.svg') || lowerPath.endsWith('.gif'));
@@ -73,7 +75,7 @@ export default function Bubble({ item }: BubbleProps) {
     // Store subscriptions & actions
     const isSelected = useStore(state => state.selectedPaths.includes(item.path)); // Root <article> className ('selected')
     const isLowDetail = useStore(state => state.zoom < LOW_DETAIL_ZOOM_THRESHOLD); // Root <article> className ('low-detail'); boolean selector only re-renders on threshold crossings.
-    const settledZoom = useStore(state => (item.type === 'image' && !isPassthroughImage ? state.settledZoom : 1));
+    const settledZoom = useStore(state => (isThumbnailItem && !isPassthroughImage ? state.settledZoom : 1));
     const updateItemPosition = useStore(state => state.updateItemPosition); // attachWindowListeners (dragging) and finishInteraction (Escape restore)
     const updateItemsPositions = useStore(state => state.updateItemsPositions); // attachWindowListeners (group dragging) and finishInteraction (Escape restore)
     const updateItemSize = useStore(state => state.updateItemSize); // attachWindowListeners (resizing) and finishInteraction (Escape restore)
@@ -118,13 +120,13 @@ export default function Bubble({ item }: BubbleProps) {
         settledZoom *
         dpr;
     const targetTier: LodTier | null =
-        item.type !== 'image'
+        !isThumbnailItem
             ? null
             : isPassthroughImage
                 ? 'full'
                 : pickLodTier(renderedPx, currentTierRef.current);
     const targetSrc =
-        item.type === 'image' && targetTier
+        isThumbnailItem && targetTier
             ? window.api.getMediaUrl(item.path, targetTier, item.version)
             : '';
 
@@ -147,7 +149,7 @@ export default function Bubble({ item }: BubbleProps) {
             setTextContent(item.preview || '(empty text file)');
             return;
         }
-        if (item.type !== 'image' || !targetSrc || !targetTier) {
+        if (!isThumbnailItem || !targetSrc || !targetTier) {
             displayedSrcRef.current = '';
             setDisplayedSrc('');
             setLoadError(false);
@@ -191,7 +193,7 @@ export default function Bubble({ item }: BubbleProps) {
         return () => {
             cancelled = true;
         };
-    }, [item.type, item.preview, targetSrc, targetTier]);
+    }, [item.type, item.preview, isThumbnailItem, targetSrc, targetTier]);
 
     const releaseCapture = useCallback((pointerId: number | null) => {
         const card = cardRef.current;
@@ -480,7 +482,7 @@ export default function Bubble({ item }: BubbleProps) {
         e.stopPropagation();
     };
 
-    const hasThumbnail = item.type === 'image' && !loadError && Boolean(displayedSrc);
+    const hasThumbnail = isThumbnailItem && !loadError && Boolean(displayedSrc);
 
     return (
         <article
@@ -505,14 +507,15 @@ export default function Bubble({ item }: BubbleProps) {
                         <img
                             src={displayedSrc}
                             alt={item.name}
-                            onLoad={handleImageLoad}
+                            onLoad={item.type === 'image' ? handleImageLoad : () => setLoadError(false)}
                             onError={handleImageError}
                         />
                     )}
                     {item.type === 'image' && loadError && <div className="other-icon">{isKra ? '🎨' : '🖼️'}</div>}
+                    {isApp && loadError && <div className="other-icon">📦</div>}
                     {item.type === 'text' && <div className="text-preview">{textContent}</div>}
                     {item.type === 'folder' && <div className="folder-icon">📁</div>}
-                    {item.type !== 'image' && item.type !== 'text' && item.type !== 'folder' && <div className="other-icon">📦</div>}
+                    {!isThumbnailItem && item.type !== 'text' && item.type !== 'folder' && <div className="other-icon">📦</div>}
                 </div>
                 {isKra && <span className="kra-badge">KRA</span>}
                 <div

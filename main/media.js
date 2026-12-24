@@ -48,6 +48,8 @@ function createMediaService({
   cacheDir,
   nativeImage,
   extractKraImage,
+  extractAppIcon = null,
+  isAppBundlePath = () => false,
   imageExtensions,
   maxCacheBytes = DEFAULT_MAX_CACHE_BYTES,
 }) {
@@ -59,6 +61,14 @@ function createMediaService({
   function isAllowedImagePath(filePath) {
     if (typeof filePath !== "string" || !filePath) return false;
     return allowedExts.has(path.extname(filePath).toLowerCase());
+  }
+
+  function isAllowedAppPath(filePath) {
+    return Boolean(extractAppIcon) && isAppBundlePath(filePath);
+  }
+
+  function isAllowedMediaPath(filePath) {
+    return isAllowedImagePath(filePath) || isAllowedAppPath(filePath);
   }
 
   function isAllowedLod(lod) {
@@ -214,8 +224,58 @@ function createMediaService({
     return { buffer: output, mime };
   }
 
+  async function generateAndCacheAppIcon({ appPath, lod, cacheKey }) {
+    const tierPx = TIER_MAX_PX[lod] || 1024;
+    const { buffer: sourceBuffer, mime: sourceMime } = await extractAppIcon(appPath, {
+      targetSize: tierPx,
+    });
+    const useJpeg = sourceMime === "image/jpeg";
+    const sourceCacheExt = useJpeg ? ".jpg" : ".png";
+
+    if (lod === "full") {
+      if (sourceMime === "image/png" || useJpeg) {
+        await writeDiskCache(cacheKey, sourceBuffer, sourceCacheExt).catch((err) => {
+          console.warn("thumb-cache write failed:", err.message);
+        });
+      }
+      return { buffer: sourceBuffer, mime: sourceMime };
+    }
+
+    await yieldToEventLoop();
+    const img = nativeImage.createFromBuffer(sourceBuffer);
+    if (img.isEmpty()) {
+      return { buffer: sourceBuffer, mime: sourceMime };
+    }
+
+    const { width, height } = img.getSize();
+    const maxSide = Math.max(width, height);
+    if (maxSide <= tierPx) {
+      if (sourceMime === "image/png" || useJpeg) {
+        await writeDiskCache(cacheKey, sourceBuffer, sourceCacheExt).catch((err) => {
+          console.warn("thumb-cache write failed:", err.message);
+        });
+      }
+      return { buffer: sourceBuffer, mime: sourceMime };
+    }
+
+    const scale = tierPx / maxSide;
+    const resized = img.resize({
+      width: Math.max(1, Math.round(width * scale)),
+      height: Math.max(1, Math.round(height * scale)),
+      quality: "good",
+    });
+    await yieldToEventLoop();
+
+    const output = useJpeg ? resized.toJPEG(88) : resized.toPNG();
+    await writeDiskCache(cacheKey, output, sourceCacheExt).catch((err) => {
+      console.warn("thumb-cache write failed:", err.message);
+    });
+    return { buffer: output, mime: useJpeg ? "image/jpeg" : "image/png" };
+  }
+
   async function getImageResponse(filePath, requestedLod = "512") {
-    if (!isAllowedImagePath(filePath)) {
+    const isApp = isAllowedAppPath(filePath);
+    if (!isApp && !isAllowedImagePath(filePath)) {
       const err = new Error("Unsupported image file extension");
       err.status = 403;
       throw err;
@@ -227,6 +287,40 @@ function createMediaService({
     }
 
     const stat = await fs.promises.stat(filePath);
+    if (isApp) {
+      if (!stat.isDirectory()) {
+        const err = new Error("Target app bundle is not a directory");
+        err.status = 404;
+        throw err;
+      }
+
+      let versionStat = stat;
+      try {
+        versionStat = await fs.promises.stat(path.join(filePath, "Contents", "Info.plist"));
+      } catch {
+        // Fall back to the bundle directory stat if Info.plist is missing.
+      }
+
+      const cacheKey = computeCacheKey(filePath, versionStat, requestedLod, "a");
+      const cached = await readDiskCache(cacheKey);
+      if (cached) {
+        return cached;
+      }
+
+      if (inFlight.has(cacheKey)) {
+        return inFlight.get(cacheKey);
+      }
+
+      const promise = runWithConcurrency(() =>
+        generateAndCacheAppIcon({ appPath: filePath, lod: requestedLod, cacheKey })
+      ).finally(() => {
+        inFlight.delete(cacheKey);
+      });
+
+      inFlight.set(cacheKey, promise);
+      return promise;
+    }
+
     if (!stat.isFile()) {
       const err = new Error("Target path is not a regular file");
       err.status = 404;
@@ -324,6 +418,8 @@ function createMediaService({
     getImageResponse,
     pruneCache,
     isAllowedImagePath,
+    isAllowedAppPath,
+    isAllowedMediaPath,
     isAllowedLod,
     computeCacheKey,
     readDiskCache,

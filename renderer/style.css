@@ -788,6 +788,14 @@ body::after {
   pointer-events: none;
 }
 
+.bubble.app img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
 .folder-icon,
 .other-icon {
   font-size: 48px;
@@ -825,6 +833,10 @@ body::after {
 
 .bubble.image.kra.low-detail .card-content.has-thumbnail {
   background: var(--indigo);
+}
+
+.bubble.app.low-detail .card-content.has-thumbnail {
+  background: var(--grey);
 }
 
 .bubble.low-detail .card-content.has-thumbnail img {

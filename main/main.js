@@ -8,6 +8,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeImage } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const { extractAppIcon, isAppBundlePath } = require("./appIcon");
 const { extractKraImage } = require("./kra");
 const { createMediaService } = require("./media");
 
@@ -33,8 +34,22 @@ const TEMPLATE_ASSETS_DIR = [
   path.join(app.getAppPath(), "template-assets")
 ].find((p) => fs.existsSync(p)) || path.join(__dirname, "template-assets");
 
+function isDirectoryEntry(entry, fullPath) {
+  if (entry.isDirectory()) return true;
+  if (entry.isSymbolicLink() && isAppBundlePath(fullPath)) {
+    try {
+      return fs.statSync(fullPath).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function classify(fullPath, isDirectory) {
-  if (isDirectory) return "folder";
+  if (isDirectory) {
+    return isAppBundlePath(fullPath) ? "app" : "folder";
+  }
   const ext = path.extname(fullPath).toLowerCase();
   if (IMAGE_EXT.includes(ext)) return "image";
   if (TEXT_EXT.includes(ext)) return "text";
@@ -84,7 +99,7 @@ function listFolder(folderPath) {
     .filter((entry) => entry.name !== STATE_FILE)
     .map((entry) => {
       const fullPath = path.join(folderPath, entry.name);
-      const type = classify(fullPath, entry.isDirectory());
+      const type = classify(fullPath, isDirectoryEntry(entry, fullPath));
       const saved = folderState.items[entry.name] || {};
       const item = {
         name: entry.name,
@@ -105,6 +120,14 @@ function listFolder(folderPath) {
       } else if (type === "image") {
         try {
           const stat = fs.statSync(fullPath);
+          item.version = `${Math.floor(stat.mtimeMs)}-${stat.size}`;
+        } catch {
+          item.version = "";
+        }
+      } else if (type === "app") {
+        try {
+          const plistPath = path.join(fullPath, "Contents", "Info.plist");
+          const stat = fs.existsSync(plistPath) ? fs.statSync(plistPath) : fs.statSync(fullPath);
           item.version = `${Math.floor(stat.mtimeMs)}-${stat.size}`;
         } catch {
           item.version = "";
@@ -294,6 +317,8 @@ app.whenReady().then(() => {
     cacheDir: path.join(app.getPath("userData"), "thumb-cache"),
     nativeImage,
     extractKraImage,
+    extractAppIcon,
+    isAppBundlePath,
     imageExtensions: IMAGE_EXT,
   });
 
@@ -308,7 +333,7 @@ app.whenReady().then(() => {
     const filePath = url.searchParams.get("path");
     const lod = url.searchParams.get("lod") || "512";
 
-    if (!filePath || !mediaService.isAllowedImagePath(filePath)) {
+    if (!filePath || !mediaService.isAllowedMediaPath(filePath)) {
       return new Response("Forbidden", { status: 403 });
     }
     if (!mediaService.isAllowedLod(lod)) {
