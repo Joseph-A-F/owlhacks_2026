@@ -9,6 +9,8 @@ export interface FileSystemItem {
     width: number;
     height: number;
     aspectRatio?: number;
+    size?: number;
+    modifiedMs?: number;
     preview?: string;
     version?: string;
 }

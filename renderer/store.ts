@@ -125,6 +125,10 @@ interface AppState {
     updateItemsPositions: (updates: Array<{ path: string; x: number; y: number }>) => void;
     /** Updates a single bubble's in-memory width and height without writing to disk. */
     updateItemSize: (path: string, width: number, height: number) => void;
+    /** Updates multiple bubbles' in-memory width and height in a single state update without writing to disk. */
+    updateItemsSizes: (updates: Array<{ path: string; width: number; height: number }>) => void;
+    /** Updates multiple bubbles' in-memory positions and dimensions atomically in one state update. */
+    updateItemsTransforms: (updates: Array<{ path: string; x: number; y: number; width: number; height: number }>) => void;
     /** Stores an image bubble's intrinsic aspect ratio and snaps its dimensions to match while preserving scale. */
     setItemAspectRatio: (path: string, aspectRatio: number) => void;
     /** Persists the active folder's current item positions and sizes via `window.api.saveLayout`. */
@@ -231,6 +235,30 @@ export const useStore = create<AppState>()((set, get) => ({
             currentItems: state.currentItems.map(item =>
                 item.path === path ? { ...item, width, height } : item
             )
+        }));
+    },
+
+    updateItemsSizes: (updates) => {
+        if (updates.length === 0) return;
+        const byPath = new Map(updates.map(update => [update.path, update]));
+        set((state) => ({
+            currentItems: state.currentItems.map(item => {
+                const next = byPath.get(item.path);
+                return next ? { ...item, width: next.width, height: next.height } : item;
+            })
+        }));
+    },
+
+    updateItemsTransforms: (updates) => {
+        if (updates.length === 0) return;
+        const byPath = new Map(updates.map(update => [update.path, update]));
+        set((state) => ({
+            currentItems: state.currentItems.map(item => {
+                const next = byPath.get(item.path);
+                return next
+                    ? { ...item, x: next.x, y: next.y, width: next.width, height: next.height }
+                    : item;
+            })
         }));
     },
 

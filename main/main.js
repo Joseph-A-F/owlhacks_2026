@@ -111,18 +111,26 @@ function listFolder(folderPath) {
         height: Number.isFinite(saved.height) ? saved.height : 150,
       };
 
+      try {
+        const stat = fs.statSync(fullPath);
+        item.modifiedMs = Math.floor(stat.mtimeMs);
+        if (type !== "folder") {
+          item.size = stat.size;
+        }
+        if (type === "image") {
+          item.version = `${Math.floor(stat.mtimeMs)}-${stat.size}`;
+        }
+      } catch {
+        if (type === "image") {
+          item.version = "";
+        }
+      }
+
       if (type === "text") {
         try {
           item.preview = fs.readFileSync(fullPath, "utf8").slice(0, 180);
         } catch {
           item.preview = "";
-        }
-      } else if (type === "image") {
-        try {
-          const stat = fs.statSync(fullPath);
-          item.version = `${Math.floor(stat.mtimeMs)}-${stat.size}`;
-        } catch {
-          item.version = "";
         }
       } else if (type === "app") {
         try {
@@ -222,6 +230,53 @@ ipcMain.handle("fs:deleteItem", async (_event, filePath) => {
   return shell.trashItem(filePath);
 });
 
+
+const MAX_FOLDER_SIZE_ENTRIES = 20000;
+
+async function measureFolderSize(rootPath, maxEntries = MAX_FOLDER_SIZE_ENTRIES) {
+  let totalBytes = 0;
+  let visited = 0;
+  const stack = [rootPath];
+
+  while (stack.length > 0 && visited < maxEntries) {
+    const currentDir = stack.pop();
+    let entries;
+    try {
+      entries = await fs.promises.readdir(currentDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (visited >= maxEntries) break;
+      visited++;
+      const fullPath = path.join(currentDir, entry.name);
+      try {
+        const stat = await fs.promises.lstat(fullPath);
+        if (stat.isSymbolicLink()) continue;
+        if (stat.isDirectory()) {
+          stack.push(fullPath);
+        } else if (stat.isFile()) {
+          totalBytes += stat.size;
+        }
+      } catch {
+        // Skip unreadable entries.
+      }
+    }
+  }
+
+  return totalBytes;
+}
+
+ipcMain.handle("fs:getFolderSizes", async (_event, folderPaths) => {
+  if (!Array.isArray(folderPaths)) return {};
+  const sizes = {};
+  for (const folderPath of folderPaths) {
+    if (typeof folderPath !== "string") continue;
+    sizes[folderPath] = await measureFolderSize(folderPath);
+  }
+  return sizes;
+});
 
 ipcMain.handle("fs:list", async (_event, { folderPath }) => {
   return listFolder(folderPath);

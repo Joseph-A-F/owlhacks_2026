@@ -1,7 +1,4 @@
 :root {
-  /* ========================================
-     1. Background & Environment
-     ======================================== */
   --bg-1: #012a3a;
   --bg-2: #014f6b;
   --bg-3: #016b82;
@@ -10,9 +7,6 @@
   --caustic-mid: rgba(0, 119, 255, 0.4);
   --caustic-soft: rgba(0, 115, 255, 0.3);
 
-  /* ========================================
-     2. Surfaces & Panels
-     ======================================== */
   --panel: rgba(3, 28, 42, 0.62);
   --surface-topbar: rgba(2, 20, 30, 0.084);
   --surface-welcome: rgba(11, 56, 80, 0.34);
@@ -21,17 +15,11 @@
   --surface-preview: rgba(5, 35, 48, .96);
   --surface-menu: rgba(2, 20, 30, .97);
 
-  /* ========================================
-     3. Text & Foreground
-     ======================================== */
   --text-primary: #effaff;
   --text-white: #fff;
   --text-on-light: #073040;
   --text-preview: #052d18;
 
-  /* ========================================
-     4. Accent & Category Palette
-     ======================================== */
   --orange: #ffb454;
   --orange-d: #e8963a;
   --orange-bg: rgba(255, 180, 84, .24);
@@ -499,6 +487,14 @@ body::after {
   min-width: 100%;
   min-height: 100%;
   transform-origin: 0 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+#board-content .bubble,
+#board-content .welcome,
+#board-content .empty-state {
+  pointer-events: auto;
 }
 
 #board-content.focusing {
@@ -527,12 +523,63 @@ body::after {
 
 .persistent-selection-box {
   position: absolute;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: grab;
   border: 1.5px solid var(--blue);
   background: rgba(90, 184, 255, 0.06);
   border-radius: 14px;
   box-shadow: 0 0 0 1px var(--blue-drag-ring);
-  z-index: 10;
+  z-index: 0;
+}
+
+.persistent-selection-box.is-moving {
+  cursor: grabbing;
+}
+
+.persistent-selection-handles {
+  position: absolute;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.selection-corner {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--control-solid-bg);
+  border: 2px solid var(--blue);
+  box-shadow: 0 1px 5px var(--shadow-resize);
+  pointer-events: auto;
+  transition: transform .12s ease;
+}
+
+.selection-corner:hover {
+  transform: scale(1.22);
+}
+
+.selection-corner.corner-nw {
+  top: -6px;
+  left: -6px;
+  cursor: nwse-resize;
+}
+
+.selection-corner.corner-ne {
+  top: -6px;
+  right: -6px;
+  cursor: nesw-resize;
+}
+
+.selection-corner.corner-sw {
+  bottom: -6px;
+  left: -6px;
+  cursor: nesw-resize;
+}
+
+.selection-corner.corner-se {
+  bottom: -6px;
+  right: -6px;
+  cursor: nwse-resize;
 }
 
 .selection-dock {
@@ -558,21 +605,21 @@ body::after {
   animation: dockIn .16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.dock-sort-control {
+.dock-control {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 156px;
+  min-width: 148px;
 }
 
-.dock-sort-labels {
+.dock-mode-labels {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
-.dock-sort-label {
+.dock-mode-label {
   border: 0;
   background: transparent;
   padding: 0;
@@ -585,16 +632,16 @@ body::after {
   transition: opacity .12s ease, color .12s ease;
 }
 
-.dock-sort-label:hover {
+.dock-mode-label:hover {
   opacity: .85;
 }
 
-.dock-sort-label.active {
+.dock-mode-label.active {
   opacity: 1;
   color: var(--blue);
 }
 
-.dock-sort-slider {
+.dock-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -605,7 +652,7 @@ body::after {
   cursor: pointer;
 }
 
-.dock-sort-slider::-webkit-slider-thumb {
+.dock-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 14px;
@@ -618,7 +665,7 @@ body::after {
   transition: transform .12s ease;
 }
 
-.dock-sort-slider::-webkit-slider-thumb:hover {
+.dock-slider::-webkit-slider-thumb:hover {
   transform: scale(1.12);
 }
 
@@ -649,13 +696,18 @@ body::after {
   white-space: nowrap;
 }
 
-.dock-button:hover {
+.dock-button:hover:not(:disabled) {
   background: var(--control-bg-hover);
   transform: translateY(-1px);
 }
 
-.dock-button:active {
+.dock-button:active:not(:disabled) {
   transform: translateY(0);
+}
+
+.dock-button:disabled {
+  opacity: .55;
+  cursor: wait;
 }
 
 .dock-kbd {

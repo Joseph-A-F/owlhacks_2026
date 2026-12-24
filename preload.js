@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("api", {
   listDir: (folderPath) => ipcRenderer.invoke("fs:list", { folderPath }),
+  getFolderSizes: (folderPaths) => ipcRenderer.invoke("fs:getFolderSizes", folderPaths),
   readText: (filePath) => ipcRenderer.invoke("fs:readText", filePath),
   getMediaUrl: (filePath, lod = "512", version = "") => {
     const params = new URLSearchParams({ path: filePath, lod });
